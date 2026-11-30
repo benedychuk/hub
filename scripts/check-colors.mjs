@@ -10,6 +10,7 @@ const ROOT = process.cwd();
 const PALETTE = {
   "--color-paper": "#FAF7F2", "--color-white": "#FFFFFF", "--color-ink": "#211B15", "--color-ink-soft": "#3C342B", "--color-muted": "#5F554A",
   "--color-muted-light": "#8A7D6D", "--color-line": "#E7DDD1", "--color-underline": "#E0C9B8", "--color-accent": "#D90F0F", "--color-accent-deep": "#5C0505",
+  "--color-positive": "#2B7A3D", // поза палітрою сайту: зелений для позитивних змін (власник 2026-11-30)
 };
 // тінь картки (власник 2026-11-30: м’якша за ТЗ); лише ink-колір
 const SHADOW = "0 1px 2px rgba(33, 27, 21, .04), 0 12px 32px -20px rgba(33, 27, 21, .18)";

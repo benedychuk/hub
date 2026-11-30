@@ -16,6 +16,8 @@
   --color-underline:   #E0C9B8;
   --color-accent:      #D90F0F;
   --color-accent-deep: #5C0505;
+  /* поза палітрою сайту, за рішенням власника 2026-11-30: позитивна зміна на дашбордах (зростання), щоб її було помітно так само, як червоне погіршення */
+  --color-positive:    #2B7A3D;
   /* тінь картки: тепла, на основі ink; м’якша за початкове ТЗ (0 35px 70px -20px / .35 — власник: «надто агресивні») */
   --shadow-card: 0 1px 2px rgba(33, 27, 21, .04), 0 12px 32px -20px rgba(33, 27, 21, .18);
   /* дозволені прозорості (інших не додаємо) */
@@ -28,6 +30,7 @@
   --white-45:  color-mix(in srgb, var(--color-white) 45%, transparent);
   --white-60:  color-mix(in srgb, var(--color-white) 60%, transparent);
   --white-65:  color-mix(in srgb, var(--color-white) 65%, transparent);
+  --positive-10: color-mix(in srgb, var(--color-positive) 10%, transparent);
   /* наведення на головну кнопку: суміш accent і accent-deep (≈ #B80C0C) */
   --accent-hover: color-mix(in srgb, var(--color-accent) 75%, var(--color-accent-deep));
   --ease: cubic-bezier(.4, 0, .2, 1);
@@ -909,3 +912,7 @@ dialog.modal::backdrop, .overlay { background: var(--ink-45); }
 .brand .logo em { font-style: normal; color: var(--color-accent); }
 .side .brand .logo { color: var(--color-white); }
 .brand small { font-family: var(--mono); font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; align-self: flex-end; padding-bottom: 3px; }
+
+/* позитивна зміна (плашка % на плитках, «добре» в цифрі показника) — зелена; погіршення — accent */
+.stat b .chg.up { background: var(--positive-10); color: var(--color-positive); }
+.stat.good b { color: var(--color-positive); }
