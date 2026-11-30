@@ -11,7 +11,8 @@ const PALETTE = {
   "--color-paper": "#FAF7F2", "--color-white": "#FFFFFF", "--color-ink": "#211B15", "--color-ink-soft": "#3C342B", "--color-muted": "#5F554A",
   "--color-muted-light": "#8A7D6D", "--color-line": "#E7DDD1", "--color-underline": "#E0C9B8", "--color-accent": "#D90F0F", "--color-accent-deep": "#5C0505",
 };
-const SHADOW = "0 35px 70px -20px rgba(33, 27, 21, .35)";
+// тінь картки (власник 2026-11-30: м’якша за ТЗ); лише ink-колір
+const SHADOW = "0 1px 2px rgba(33, 27, 21, .04), 0 12px 32px -20px rgba(33, 27, 21, .18)";
 const COLOR_RE = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklch|oklab)\(/g;
 const TW_RE = /\b(?:bg|text|border|from|to|via|ring|fill|stroke|outline|decoration|divide|placeholder|caret|accent|shadow)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|black|white)(?:-\d{2,3})?\b/g;
 const NAMED_RE = /(?:^|[\s:,(])(?:black|white|red|green|blue|gray|grey|orange|yellow|purple|pink|brown|silver|navy|maroon)(?=\s*[;,)}!]|\s*$)/;
@@ -52,6 +53,11 @@ for (const file of walk(join(ROOT, "src")).filter((f) => /\.(tsx?|css)$/.test(f)
     if (/\b(?:rgba?|hsla?)\(\s*\d/.test(code)) err(file, i + 1, "RGB/HSL-колір");
     const tw = code.match(TW_RE); if (tw) err(file, i + 1, `колір Tailwind поза палітрою: ${tw.join(", ")}`);
   });
+}
+
+// 2б) SVG у src (іконка): HEX лише з палітри
+for (const file of walk(join(ROOT, "src")).filter((f) => f.endsWith(".svg"))) {
+  for (const h of readFileSync(file, "utf8").match(/#[0-9a-fA-F]{3,8}\b/g) ?? []) if (!Object.values(PALETTE).includes(h.toUpperCase())) err(file, 1, `колір поза палітрою в SVG: ${h}`);
 }
 
 // 3) brand.ts = :root

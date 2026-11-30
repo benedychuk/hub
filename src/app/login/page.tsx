@@ -1,3 +1,4 @@
+import { LogoMark } from "@/components/logo";
 import { redirect } from "next/navigation";
 import { currentUser, usersExist, authEnabled, MIN_PASSWORD } from "@/lib/auth";
 import { login, bootstrapOwner } from "@/lib/users";
@@ -12,7 +13,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   return (
     <div className="login">
       <div className="card" style={{ width: exist ? undefined : "min(460px, 94vw)" }}>
-        <div className="brand" style={{ color: "var(--ink)", padding: "0 0 14px" }}><i /><span>Hub</span> <small>клуб Марії</small></div>
+        <div className="brand" style={{ padding: "0 0 14px" }}><LogoMark /></div>
         {sp.error && <div className="alert bad">{sp.error === "1" ? "Пароль не підійшов." : sp.error}</div>}
         {!hasDb() ? <p className="muted">База даних ще не підключена: панель відкрита без пароля.</p> : exist ? (
           <form action={login} className="form">

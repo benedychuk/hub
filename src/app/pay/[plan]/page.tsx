@@ -1,3 +1,4 @@
+import { LogoMark } from "@/components/logo";
 import { and, eq } from "drizzle-orm";
 import { db, hasDb, schema } from "@/db";
 import { parsePayToken, paymentSettings } from "@/lib/payments";
@@ -34,7 +35,7 @@ export default async function PayPage({ params, searchParams }: { params: Promis
       <div className="card">
         {(ok || publicView) && d.image && kind === "first" && <div className="cover-prev" style={{ backgroundImage: `url(${d.image})`, height: 200, borderRadius: "12px 12px 0 0" }} aria-hidden />}
         <div className="in">
-          <div className="brand" style={{ color: "var(--ink)", padding: 0 }}><i /><span>Hub</span> <small>клуб Марії</small></div>
+          <div className="brand" style={{ padding: 0 }}><LogoMark /></div>
           {!ok && publicView ? <>
             <h1>{title}</h1>
             {d.description && <div className="desc" dangerouslySetInnerHTML={{ __html: telegramHtmlToSafe(d.description) }} />}
