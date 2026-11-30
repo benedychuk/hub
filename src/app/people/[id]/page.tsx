@@ -6,7 +6,7 @@ import { Pill } from "@/components/ui";
 import { PageHeader, Section, Field, FormRow, Row, Timeline, EmptyState, KV } from "@/components/ui/layout";
 import { navCounts, person, resourceList, hubFunnels, personPayments, productPicker } from "@/lib/queries";
 import { EventList } from "@/components/event-list";
-import { Kebab, MenuAction, MenuLink } from "@/components/ui/controls";
+import { Kebab, MenuAction, MenuLink, MenuSep } from "@/components/ui/controls";
 import { subscriptionAction, refundPayment, grantOfferToPerson } from "@/lib/actions";
 import { Modal } from "@/components/modal";
 import { payLink } from "@/lib/payments";
@@ -58,15 +58,19 @@ export default async function Person({ params, searchParams }: { params: Promise
               <div className="modal-f"><button className="btn pri" type="submit">Відкрити доступ</button></div>
             </form></Modal> : undefined}>
           {subs.length ? subs.map((s) => { const plan = pay.hubSubs.find((x) => x.s.id === s.id)?.plan ?? null; const live = ["active", "trialing", "past_due"].includes(s.status); return <Row key={s.id} tone={live ? "on" : "off"}
-            title={<>{plan ? `${plan.name} · ` : ""}{s.kind === "grant" ? "доступ без оплати" : s.kind === "one_time" ? `${money(s.price, s.currency)} разово` : <>{money(s.price, s.currency)} / {period(s.periodDays)}</>} <Pill status={s.status} />{s.source === "hub" && s.cancelAtPeriodEnd && <Pill tone="warn">до кінця періоду</Pill>}</>}
+            title={<>{plan ? `${plan.name} · ` : ""}{s.kind === "grant" ? "доступ без оплати" : s.kind === "one_time" ? `${money(s.price, s.currency)} разово` : <>{money(s.price, s.currency)} / {period(s.periodDays)}</>} <Pill status={s.status} />{s.source === "hub" && s.cancelAtPeriodEnd && s.status !== "cancelled" && <Pill tone="warn">до кінця періоду, без списань</Pill>}</>}
             sub={`${s.source === "zenedu" ? "списує ZenEdu" : s.kind === "subscription" ? "списує Hub" : "Hub"} · ${s.currentPeriodEnd ? `до ${date(s.currentPeriodEnd)}` : "безстроково"} · оплат ${s.paymentsCount} · з ${date(s.startedAt)}${s.source === "hub" && s.nextChargeAt ? ` · наступне списання ${dateTime(s.nextChargeAt)}` : ""}${s.source === "hub" && s.retryCount ? ` · невдалих спроб ${s.retryCount}` : ""}`}
             right={s.source === "hub" ? <Kebab>
-              {s.kind === "subscription" && ["active", "trialing"].includes(s.status) && !s.cancelAtPeriodEnd && <MenuAction action={subscriptionAction} fields={{ id: s.id, personId: p.id, act: "cancel" }} icon={<XCircle />} confirm="Вимкнути продовження? Доступ лишиться до кінця оплаченого періоду.">Вимкнути продовження</MenuAction>}
               {s.kind === "subscription" && (s.cancelAtPeriodEnd || ["paused", "cancelled", "expired"].includes(s.status)) && <MenuAction action={subscriptionAction} fields={{ id: s.id, personId: p.id, act: "resume" }} icon={<Play />}>Відновити</MenuAction>}
               {live && <MenuAction action={subscriptionAction} fields={{ id: s.id, personId: p.id, act: "pause" }} icon={<Pause />} confirm="Поставити на паузу? Доступ закриється одразу, списань не буде до відновлення.">Пауза</MenuAction>}
-              {s.kind === "subscription" && s.paymentMethodId && <MenuAction action={subscriptionAction} fields={{ id: s.id, personId: p.id, act: "charge" }} icon={<RefreshCw />} confirm={`Списати ${money(s.price, s.currency)} зараз?`}>Списати зараз</MenuAction>}
+              {s.kind === "subscription" && s.paymentMethodId && s.status !== "cancelled" && !s.cancelAtPeriodEnd && <MenuAction action={subscriptionAction} fields={{ id: s.id, personId: p.id, act: "charge" }} icon={<RefreshCw />} confirm={`Списати ${money(s.price, s.currency)} зараз?`}>Списати зараз</MenuAction>}
               {plan && s.kind === "subscription" && <MenuLink href={payLink(p.id, plan.key, "card")} icon={<CreditCard />} external>Посилання на зміну картки</MenuLink>}
               {plan && <MenuLink href={`/offers/${plan.id}`} icon={<Tag />}>Відкрити оффер</MenuLink>}
+              {s.kind === "subscription" && s.status !== "cancelled" && !(s.cancelAtPeriodEnd && !s.nextChargeAt && !s.nextRetryAt) && <MenuSep />}
+              {s.kind === "subscription" && s.status !== "cancelled" && !(s.cancelAtPeriodEnd && !s.nextChargeAt && !s.nextRetryAt) && <MenuAction action={subscriptionAction} fields={{ id: s.id, personId: p.id, act: "stop" }} icon={<XCircle />} danger
+                confirm={["active", "trialing"].includes(s.status) && s.currentPeriodEnd && new Date(s.currentPeriodEnd) > new Date()
+                  ? "Скасувати підписку? Нових списань не буде, доступ лишиться до кінця оплаченого періоду. Людина отримає повідомлення в боті."
+                  : "Скасувати підписку повністю? Повтори списань зупиняться, нових списань не буде (і масове «Списати з усіх» її не зачепить). Людина отримає повідомлення в боті."}>Скасувати підписку</MenuAction>}
             </Kebab> : undefined} />; })
             : <EmptyState title="Підписок немає" />}
           {pay.cards.length > 0 && <div style={{ marginTop: 10 }}>{pay.cards.map((c) => <Row key={c.id} icon={<CreditCard size={14} />} tone={c.isActive && !c.failedAt ? "on" : "off"} title={`${c.cardPan ?? "картка"} ${c.cardType ?? ""}`} sub={`${c.bank ?? ""}${c.failedAt ? " · останнє списання не пройшло" : ""} · додано ${date(c.createdAt)}`} right={pay.primaryCard === c.id ? <Pill tone="good">основна</Pill> : undefined} />)}</div>}

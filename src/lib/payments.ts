@@ -484,6 +484,26 @@ export async function cancelAtEnd(subId: number, by: string, opts: { silent?: bo
   if (s) { await d.insert(events).values({ personId: s.personId, type: "subscription.cancel_scheduled", source: by, payload: { subscriptionId: subId, until: s.currentPeriodEnd } }); if (!opts.silent) await notify(s.personId, `Продовження вимкнено. Доступ діє до ${s.currentPeriodEnd?.toLocaleDateString("uk-UA")}, далі списань не буде. Передумаєте — /subscriptions.`); }
   return s;
 }
+/**
+ * Повне скасування підписки Hub з будь-якого стану (активна, пробна, борг, закрита після повторів): нових списань і повторів не буде.
+ * Якщо оплачений період ще триває — доступ лишається до його кінця (як «вимкнути продовження»); якщо вже минув — підписка скасовується одразу.
+ * Скасовану підписку не зачіпають ні щохвилинні списання, ні ручне «Списати з усіх, у кого не пройшло».
+ */
+export async function stopSubscription(subId: number, by: string, opts: { silent?: boolean } = {}) {
+  const d = db(); const now = new Date();
+  const [cur] = await d.select().from(subscriptions).where(eq(subscriptions.id, subId)); if (!cur || cur.source !== "hub") return null;
+  const paidAhead = Boolean(cur.currentPeriodEnd && cur.currentPeriodEnd > now) && ["active", "trialing"].includes(cur.status);
+  const [s] = await d.update(subscriptions).set({
+    cancelAtPeriodEnd: true, nextChargeAt: null, nextRetryAt: null, updatedAt: now,
+    ...(paidAhead ? {} : { status: "cancelled", cancelledAt: now }),
+  }).where(eq(subscriptions.id, subId)).returning();
+  await d.insert(events).values({ personId: s.personId, type: "subscription.cancel_scheduled", source: by, payload: { subscriptionId: subId, until: paidAhead ? s.currentPeriodEnd : now, full: true, prevStatus: cur.status } });
+  if (!opts.silent) await notify(s.personId, paidAhead
+    ? `Підписку скасовано: списань більше не буде. Доступ діє до ${s.currentPeriodEnd!.toLocaleDateString("uk-UA")}.`
+    : "Підписку скасовано: списань більше не буде. Якщо захочете повернутись — оформіть підписку знову в боті (/plans).");
+  if (!paidAhead) await accessTick().catch(() => null);
+  return s;
+}
 export async function resumeSub(subId: number, by: string) {
   const d = db(); const now = new Date();
   const [cur] = await d.select().from(subscriptions).where(eq(subscriptions.id, subId)); if (!cur) return null;
