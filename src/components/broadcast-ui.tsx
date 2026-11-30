@@ -7,8 +7,9 @@ import { ConfirmSubmitButton } from "@/components/ui/confirm";
 import type { BroadcastButton } from "@/db/schema";
 
 type Ref = { id: number; name: string };
-const COLORS: { k: NonNullable<BroadcastButton["color"]>; label: string; css: string }[] = [
-  { k: "default", label: "Звичайна", css: "#e7eef0" }, { k: "primary", label: "Синя", css: "#3b82f6" }, { k: "success", label: "Зелена", css: "#22c55e" }, { k: "danger", label: "Червона", css: "#ef4444" },
+// кольори кнопок у самому Telegram (прев’ю того, що побачить людина), не інтерфейс Hub — виняток із палітри бренду
+const COLORS: { k: NonNullable<BroadcastButton["color"]>; label: string; css: string }[] = [ // check-colors: allow
+  { k: "default", label: "Звичайна", css: "#e7eef0" }, { k: "primary", label: "Синя", css: "#3b82f6" }, { k: "success", label: "Зелена", css: "#22c55e" }, { k: "danger", label: "Червона", css: "#ef4444" }, // check-colors: allow
 ];
 const TYPES: { k: BroadcastButton["type"]; label: string }[] = [{ k: "link", label: "Посилання" }, { k: "action", label: "Дія" }, { k: "payment", label: "Оплата" }, { k: "miniapp", label: "Mini App" }];
 type Action = NonNullable<BroadcastButton["actions"]>[number];

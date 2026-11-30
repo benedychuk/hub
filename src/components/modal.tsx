@@ -29,7 +29,7 @@ export function ConnectChatDialog({ chats, botUsername, action }: { chats: Chat[
   const close = () => { ref.current?.close(); setStep(1); setKind(null); setManual(false); };
   return (
     <>
-      <button type="button" className="btn pri" onClick={() => ref.current?.showModal()}><Plus size={15} /> Підключити канал або групу{chats.length ? <span className="cnt" style={{ marginLeft: 8, background: "rgba(255,255,255,.25)", color: "#fff" }}>{chats.length}</span> : null}</button>
+      <button type="button" className="btn pri" onClick={() => ref.current?.showModal()}><Plus size={15} /> Підключити канал або групу{chats.length ? <span className="cnt on-acc">{chats.length}</span> : null}</button>
       <dialog ref={ref} className="modal" style={{ width: "min(600px, 94vw)" }} onClick={(e) => { if (e.target === ref.current) close(); }}>
         <div className="modal-in">
           <div className="modal-h"><h3>{step === 1 ? "Підключити канал або групу" : kind === "channel" ? "Підключити канал" : "Підключити групу"}</h3><button type="button" className="btn sm ghost" onClick={close} aria-label="Закрити"><X size={15} /></button></div>

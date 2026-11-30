@@ -14,7 +14,7 @@ export default async function FunnelLanding({ params }: { params: Promise<{ id: 
   return (
     <div className="landing">
       <div className="card">
-        {f.cover ? <div className="cover" style={{ backgroundImage: `url(${f.cover})` }} /> : <div className="cover" style={{ backgroundImage: "linear-gradient(135deg, rgba(238,108,41,.35), rgba(122,166,179,.45))" }} />}
+        {f.cover ? <div className="cover" style={{ backgroundImage: `url(${f.cover})` }} /> : <div className="cover" style={{ backgroundImage: "linear-gradient(135deg, var(--color-accent), var(--color-accent-deep))" }} />}
         <div className="in">
           <h1>{f.name}</h1>
           {desc && <div className="desc" dangerouslySetInnerHTML={{ __html: desc }} />}
