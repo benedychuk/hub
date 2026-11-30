@@ -19,7 +19,7 @@ export default async function Shell({ title, children, counts }: { title: string
       <aside className="side">
         <Link className="brand" href="/"><i /><span>Hub</span> <small>клуб Марії</small></Link>
         <Suspense fallback={null}><NavLinks counts={counts ?? {}} /></Suspense>
-        <div className="foot">{me ? <><b>{me.name}</b><span className="row-actions" style={{ justifyContent: "space-between" }}><span>{ROLE_LABEL[me.role] ?? me.role}</span><form action={logout}><button type="submit" className="lnk">Вийти</button></form></span></> : <><b>Адміністратор</b>{process.env.ADMIN_PASSWORD ? "спільний пароль · " : "пароль не заданий · "}<Link href="/settings?tab=users" style={{ color: "var(--orange-2)" }}>створити акаунт</Link></>}</div>
+        <div className="foot">{me ? <><b>{me.name}</b><span className="row-actions" style={{ justifyContent: "space-between" }}><span>{ROLE_LABEL[me.role] ?? me.role}</span><form action={logout}><button type="submit" className="lnk">Вийти</button></form></span></> : <><b>Адміністратор</b>{process.env.ADMIN_PASSWORD ? "спільний пароль · " : "пароль не заданий · "}<Link href="/settings?tab=users">створити акаунт</Link></>}</div>
       </aside>
       <div className="main">
         <div className="top">

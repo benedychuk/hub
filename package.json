@@ -4,11 +4,12 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "node scripts/migrate.mjs && next build",
+    "build": "node scripts/migrate.mjs && node scripts/check-colors.mjs && next build",
     "start": "next start",
-    "lint": "eslint",
+    "lint": "eslint && node scripts/check-colors.mjs",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "db:migrate": "drizzle-kit migrate",
+    "check:colors": "node scripts/check-colors.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.1.0",

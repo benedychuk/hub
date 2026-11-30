@@ -131,7 +131,7 @@ export function LineChart({ points, format, color = "var(--c1)", height = 200, a
         <path d={area} fill={color} opacity=".1" />
         <path d={line} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
         {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={padT} y2={y(0)} className="chart-cross" />}
-        {pts.map((p, i) => (i === last || i === hover) && <circle key={i} cx={p[0]} cy={p[1]} r="4.5" fill={color} stroke="#fff" strokeWidth="2" />)}
+        {pts.map((p, i) => (i === last || i === hover) && <circle key={i} cx={p[0]} cy={p[1]} r="4.5" fill={color} stroke="var(--color-white)" strokeWidth="2" />)}
         {last >= 0 && <text x={pts[last][0] - 6} y={pts[last][1] - 10} textAnchor="end" className="chart-val">{fmt(points.filter((p) => p.value !== null).slice(-1)[0].value ?? 0, format)}</text>}
         {points.map((p, i) => (i % every === 0 || i === points.length - 1) && <text key={p.key} x={x(i)} y={height - 10} textAnchor="middle" className="chart-axis">{p.label}</text>)}
       </svg>}
