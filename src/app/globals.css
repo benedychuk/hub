@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* шрифт лого «MK.» — лише ці три символи (Twentytwelve Sans C) */
+@font-face { font-family: "MK Logo"; src: url("/fonts/mk-logo.woff2") format("woff2"); font-display: block; }
 @import url("https://fonts.googleapis.com/css2?family=Unbounded:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap");
 
 :root {
@@ -14,7 +16,8 @@
   --color-underline:   #E0C9B8;
   --color-accent:      #D90F0F;
   --color-accent-deep: #5C0505;
-  --shadow-card: 0 35px 70px -20px rgba(33, 27, 21, .35);
+  /* тінь картки: тепла, на основі ink; м’якша за початкове ТЗ (0 35px 70px -20px / .35 — власник: «надто агресивні») */
+  --shadow-card: 0 1px 2px rgba(33, 27, 21, .04), 0 12px 32px -20px rgba(33, 27, 21, .18);
   /* дозволені прозорості (інших не додаємо) */
   --accent-5:  color-mix(in srgb, var(--color-accent) 5%, transparent);
   --accent-15: color-mix(in srgb, var(--color-accent) 15%, transparent);
@@ -900,3 +903,9 @@ dialog.modal::backdrop, .overlay { background: var(--ink-45); }
 .lnk { color: var(--color-accent); }
 .side .lnk { color: var(--color-white); }
 .side .lnk:hover { color: var(--color-accent); }
+
+/* лого «MK.»: MK — ink на світлому, white на темній секції; крапка — accent */
+.brand .logo { font-family: "MK Logo", var(--display); font-weight: 400; font-size: 28px; line-height: 1; letter-spacing: 0; color: var(--color-ink); }
+.brand .logo em { font-style: normal; color: var(--color-accent); }
+.side .brand .logo { color: var(--color-white); }
+.brand small { font-family: var(--mono); font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; align-self: flex-end; padding-bottom: 3px; }

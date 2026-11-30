@@ -1,3 +1,4 @@
+import { LogoMark } from "@/components/logo";
 import { eq } from "drizzle-orm";
 import { db, hasDb, schema } from "@/db";
 import { sha256, MIN_PASSWORD, ROLE_LABEL } from "@/lib/auth";
@@ -14,7 +15,7 @@ export default async function InvitePage({ params, searchParams }: { params: Pro
   return (
     <div className="login">
       <div className="card" style={{ width: "min(440px, 94vw)" }}>
-        <div className="brand" style={{ color: "var(--ink)", padding: "0 0 14px" }}><i /><span>Hub</span> <small>клуб Марії</small></div>
+        <div className="brand" style={{ padding: "0 0 14px" }}><LogoMark /></div>
         {sp.error && <div className="alert bad">{sp.error}</div>}
         {!valid ? <p className="muted">Посилання недійсне або прострочене. Попросіть власника Hub надіслати нове.</p> : (
           <form action={acceptInvite} className="form">

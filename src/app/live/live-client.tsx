@@ -1,4 +1,5 @@
 "use client";
+import { LogoMark } from "@/components/logo";
 import Script from "next/script";
 import { useCallback, useState } from "react";
 
@@ -27,7 +28,7 @@ export default function LiveClient() {
     <div className="landing">
       <Script src="https://telegram.org/js/telegram-web-app.js" strategy="afterInteractive" onLoad={start} onError={() => setState({ phase: "browser" })} />
       <div className="card"><div className="in">
-        <div className="brand" style={{ color: "var(--ink)", padding: 0 }}><i /><span>Hub</span> <small>клуб Марії</small></div>
+        <div className="brand" style={{ padding: 0 }}><LogoMark /></div>
         {state.phase === "wait" && <><h1>Відкриваємо етер…</h1><p className="desc">Зачекайте секунду.</p></>}
         {state.phase === "go" && <><h1>{state.title}</h1><p className="desc">{state.when ? `${state.when} · ` : ""}Трансляція відкривається. Якщо не відкрилась — натисніть кнопку.</p><a className="btn pri" href={state.url ?? "#"} target="_blank" rel="noreferrer" style={{ justifyContent: "center", padding: "12px 18px" }}>Дивитись етер</a></>}
         {state.phase === "soon" && <><h1>{state.title}</h1><p className="desc">{state.when ? `${state.when}. ` : ""}Посилання на трансляцію з'явиться ближче до початку. Відкрийте це посилання в каналі ще раз за кілька хвилин до етеру.</p></>}

@@ -1,3 +1,4 @@
+import { LogoMark } from "@/components/logo";
 import Link from "next/link";
 import { Search } from "lucide-react";
 import { Suspense } from "react";
@@ -17,7 +18,7 @@ export default async function Shell({ title, children, counts }: { title: string
   return (
     <div className="app">
       <aside className="side">
-        <Link className="brand" href="/"><i /><span>Hub</span> <small>клуб Марії</small></Link>
+        <Link className="brand" href="/"><LogoMark /></Link>
         <Suspense fallback={null}><NavLinks counts={counts ?? {}} /></Suspense>
         <div className="foot">{me ? <><b>{me.name}</b><span className="row-actions" style={{ justifyContent: "space-between" }}><span>{ROLE_LABEL[me.role] ?? me.role}</span><form action={logout}><button type="submit" className="lnk">Вийти</button></form></span></> : <><b>Адміністратор</b>{process.env.ADMIN_PASSWORD ? "спільний пароль · " : "пароль не заданий · "}<Link href="/settings?tab=users">створити акаунт</Link></>}</div>
       </aside>

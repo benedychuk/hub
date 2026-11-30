@@ -1,3 +1,4 @@
+import { LogoMark } from "@/components/logo";
 import { eq } from "drizzle-orm";
 import { db, hasDb, schema } from "@/db";
 import { creds, checkStatus, verifyResponse } from "@/lib/wayforpay";
@@ -33,7 +34,7 @@ export default async function PayDone({ searchParams }: { searchParams: Promise<
       <MetaPixel pixelId={PIXEL_ID} purchase={purchase} />
       {a?.status === "pending" && <RefreshWhilePending />}
       <div className="card"><div className="in">
-        <div className="brand" style={{ color: "var(--ink)", padding: 0 }}><i /><span>Hub</span> <small>клуб Марії</small></div>
+        <div className="brand" style={{ padding: 0 }}><LogoMark /></div>
         {!a ? <><h1>Платіж не знайдено</h1><p className="desc">Поверніться в бот і спробуйте ще раз.</p></>
           : ok ? <><h1>{a.kind === "first" || a.kind === "manual" ? "Оплату отримано" : "Картку прив’язано"}</h1><p className="desc">{a.kind === "first" || a.kind === "manual" ? `${money(a.amount, a.currency)} отримано. Посилання на закритий канал і подробиці вже в боті.` : "Перевірочна сума повернеться на картку впродовж кількох днів. Подробиці в боті."}</p></>
           : a.status === "pending" ? <><h1>Обробляємо платіж</h1><p className="desc">Банк ще підтверджує операцію. Сторінка оновиться сама, результат також прийде в бот за хвилину-дві.</p></>
