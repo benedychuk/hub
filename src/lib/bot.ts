@@ -4,7 +4,7 @@ import { createHash } from "crypto";
 import { db, schema } from "@/db";
 import { teamTelegramIds } from "./auth";
 import { onBroadcastButton } from "./broadcasts";
-import { payLink, cancelAtEnd, resumeSub, paymentsAllowedFor, paymentBlockedText } from "./payments";
+import { payLink, cancelAtEnd, stopSubscription, resumeSub, paymentsAllowedFor, paymentBlockedText } from "./payments";
 import { grantByLink, priceLabel, accessLabel } from "./offers";
 import { coverFile, escapeHtml } from "./funnels";
 import { enroll, matchEntry, matchStartLink, onButtonClick, stopAllForPerson, enrollDirectAccess, onFreeText, onCommand, processDue, sendIntro } from "./funnels";
@@ -142,7 +142,8 @@ export function getBot() {
     const id = Number(ctx.match[2] ?? 0);
     const [hub] = await db().select().from(subscriptions).where(and(eq(subscriptions.personId, personId), eq(subscriptions.source, "hub"), id ? eq(subscriptions.id, id) : eq(subscriptions.kind, "subscription"))).orderBy(desc(subscriptions.updatedAt)).limit(1);
     if (!hub) { await ctx.reply("Підписки Hub ще немає. Оберіть тариф: /plans"); return; }
-    if (ctx.match[1] === "cancel") await cancelAtEnd(hub.id, "bot"); else await resumeSub(hub.id, "bot");
+    // борг (повтори списань): повне скасування — повтори зупиняються, людина отримує зрозуміле повідомлення
+    if (ctx.match[1] === "cancel") { if (hub.status === "past_due") await stopSubscription(hub.id, "bot"); else await cancelAtEnd(hub.id, "bot"); } else await resumeSub(hub.id, "bot");
   });
   bot.command("subscriptions", (ctx) => showSubs(ctx as unknown as Ctx));
   bot.callbackQuery(/^lgn:([A-Za-z0-9_-]{20,60})$/, async (ctx) => {

@@ -946,6 +946,7 @@ export async function subscriptionAction(fd: FormData) {
   const id = Number(fd.get("id")); const personId = Number(fd.get("personId")); const act = str(fd, "act");
   let msg = "";
   if (act === "cancel") { await cancelAtEnd(id, "admin"); msg = "Продовження вимкнено"; }
+  else if (act === "stop") { const { stopSubscription } = await import("./payments"); const r = await stopSubscription(id, "admin"); msg = r?.status === "cancelled" ? "Підписку скасовано: списань і повторів більше не буде" : "Підписку скасовано: доступ до кінця оплаченого періоду, нових списань не буде"; }
   else if (act === "resume") { await resumeSub(id, "admin"); msg = "Підписку відновлено"; }
   else if (act === "pause") { await pauseSub(id, "admin"); msg = "Підписку поставлено на паузу"; }
   else if (act === "charge") { const r = await chargeSubscription(id); msg = r.ok ? "Списання пройшло" : "Списання не пройшло: " + r.reason; }
