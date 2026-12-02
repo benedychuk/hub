@@ -22,6 +22,8 @@ export async function GET(req: Request) {
     // фонове ручне списання з дашборда («Списати з усіх, у кого не пройшло») — першим: решта тіку (перерахунок доступів) довга,
     // і в кінці черги списання не встигало за ліміт функції
     const manualRetry = await manualRetryTick(15_000).catch((e) => ({ error: String(e).slice(0, 200) }));
+    // ручна перевірка «мають право, але не в каналі» зі сторінки каналу, якщо запущена (дошле решту, коли сторінку закрили)
+    await import("@/lib/telegram-access").then((m) => m.reinviteTickAll(10_000)).catch(() => null);
     const funnels = await processDue();
     const deletions = await processDeletions().catch((e) => ({ error: String(e).slice(0, 200) }));
     const access = await accessTick().catch((e) => ({ error: String(e).slice(0, 200) }));
