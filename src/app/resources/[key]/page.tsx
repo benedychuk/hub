@@ -1,14 +1,16 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { RefreshCw, Pause, Play, Trash2, Radio, Save, Send } from "lucide-react";
+import { RefreshCw, Pause, Play, Trash2, Radio, Save, Send, UserPlus } from "lucide-react";
 import Shell from "@/components/shell";
 import { Pill } from "@/components/ui";
 import { PageHeader, Section, Field, FormRow, Stat, Row, Alert, EmptyState, FilterGroup } from "@/components/ui/layout";
 import { Kebab, MenuAction, MenuSep, Switch } from "@/components/ui/controls";
 import { navCounts, resourceList, planList } from "@/lib/queries";
-import { saveResource, saveChannelResource, refreshChatInfo, toggleResource, deleteResource, resendInvite } from "@/lib/actions";
+import { saveResource, saveChannelResource, refreshChatInfo, toggleResource, deleteResource, resendInvite, startReinviteAction, continueReinvite } from "@/lib/actions";
+import { ConfirmSubmitButton } from "@/components/ui/confirm";
+import { RetryProgress } from "@/components/retry-progress";
 import { zenHubConflicts, CONFLICT_LABELS, type Conflict, type ConflictKind } from "@/lib/conflicts";
-import { botRightsIn, channelStats, recentKicks, type ChannelConfig } from "@/lib/telegram-access";
+import { botRightsIn, channelStats, recentKicks, reinviteStats, reinviteState, REINVITE_TEXT, type ChannelConfig } from "@/lib/telegram-access";
 import { dateTime, fullName } from "@/lib/format";
 import { shchyroSettings } from "@/lib/shchyro";
 
@@ -27,6 +29,9 @@ export default async function ResourcePage({ params, searchParams }: { params: P
   const wrongKicks = kicks.filter((k) => !k.hub && !k.back);
   // конфлікти ZenEdu і Hub у цьому чаті: оплатила в Hub, але не може зайти, або платить двічі
   const conflicts = chat ? await zenHubConflicts(r.key).catch(() => [] as Conflict[]) : [];
+  // «мають право, але не в каналі»: скільки Hub не бачить у каналі (з ботом / без бота) і хід ручної перевірки
+  const [re, reRun] = chat && c.chatId ? await Promise.all([reinviteStats(r.key).catch(() => null), reinviteState(r.key).catch(() => null)]) : [null, null];
+  const reRunning = Boolean(reRun && !reRun.finishedAt && new Date(reRun.until).getTime() > Date.now());
   const byKind = (Object.keys(CONFLICT_LABELS) as ConflictKind[]).map((k) => ({ k, rows: conflicts.filter((x) => x.kind === k) })).filter((g) => g.rows.length);
   const canInvite: ConflictKind[] = ["removed_by_other", "banned", "not_joined"];
   const inPlans = plans.filter((p) => Object.keys((p.entitlements ?? {}) as Record<string, string>).includes(r.key));
@@ -51,6 +56,26 @@ export default async function ResourcePage({ params, searchParams }: { params: P
         <Stat label="Без права в чаті" value={s.withoutRight} hint={c.enforce === true ? "виключить найближчий тік; лише ті, кого пустив Hub" : "автоматика вимкнена: нікого не виключає"} tone={s.withoutRight && c.enforce === true ? "crit" : undefined} />
       </div>}
       {chat && wrongKicks.length > 0 && <Alert tone="bad">За 30 днів Hub виключив {wrongKicks.length} {wrongKicks.length === 1 ? "людину, яка не отримувала" : "людей, які не отримували"} доступ через Hub (найімовірніше, нові учасниці ZenEdu) і ще не повернулись. Тепер Hub таких не чіпає; список праворуч, щоб повернути їх у канал.</Alert>}
+      {re && (re.reachable > 0 || re.noBot > 0 || reRun) && <Section title="Мають право, але не в каналі"
+        description="Люди з чинним правом на цей чат (оффер Hub, доступ вручну або чинна підписка ZenEdu), яких Hub не бачить у чаті. Перевірка дивиться в самому Telegram: хто вже в чаті, нічого не отримує; решта — ваше повідомлення з одноразовою кнопкою входу. Кожна людина отримує запрошення не частіше разу на добу.">
+        <div className="grid g4" style={{ marginBottom: 14 }}>
+          <Stat label="Перевірити й запросити" value={re.reachable} hint={`мають право, запускали бот${re.recent ? ` · ще ${re.recent} уже отримали запрошення за добу` : ""}`} />
+          <Stat label="Без бота" value={re.noBot} hint="не запускали бот або заблокували — написати не можна" />
+          {reRun && <Stat label="Останній запуск" value={reRun.sent} hint={`запрошено · перевірено ${reRun.checked}, уже в чаті ${reRun.inChat}${reRun.failed ? `, не вдалося ${reRun.failed}` : ""}`} />}
+          {reRun && <Stat label="Стан" value={reRunning ? "йде" : "завершено"} hint={reRun.finishedAt ? dateTime(reRun.finishedAt) : `з ${dateTime(reRun.startedAt)}`} />}
+        </div>
+        {reRun?.lastError && <Alert tone="bad">Помилка: {reRun.lastError}</Alert>}
+        {reRunning && <RetryProgress action={continueReinvite.bind(null, r.key)} />}
+        {!reRunning && re.reachable > 0 && <form action={startReinviteAction}><input type="hidden" name="key" value={r.key} />
+          <FormRow>
+            <Field label="Текст повідомлення" hint="{first_name} — ім’я людини. Під текстом буде кнопка й примітка, що посилання одноразове."><textarea name="text" rows={3} defaultValue={REINVITE_TEXT} /></Field>
+            <Field label="Текст кнопки"><input name="label" defaultValue="Доєднатися до клубу" maxLength={40} /></Field>
+          </FormRow>
+          <div className="row-actions" style={{ marginTop: 12 }}>
+            <ConfirmSubmitButton className="btn" message={`Перевірити ${re.reachable} людей у Telegram і надіслати запрошення тим, кого немає в чаті? Тим, хто вже в чаті, нічого не надсилається. Хто був заблокований у чаті, буде розблокований.`} confirmLabel="Перевірити й запросити"><UserPlus size={15} /> Перевірити й запросити ({re.reachable})</ConfirmSubmitButton>
+          </div>
+        </form>}
+      </Section>}
       {byKind.length > 0 && <Section title={`Конфлікти ZenEdu і Hub: ${conflicts.length}`} description="Люди, які оплатили в Hub, але не можуть бути в чаті через стан у ZenEdu чи Telegram, або платять двічі. Hub лише показує їх; посилання надсилається тільки кнопкою.">
         {byKind.map((g) => <FilterGroup key={g.k} title={`${CONFLICT_LABELS[g.k].title} · ${g.rows.length}`} open>
           <p className="fld-h">{CONFLICT_LABELS[g.k].hint}</p>

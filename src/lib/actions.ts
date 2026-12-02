@@ -1117,3 +1117,18 @@ export async function continueManualRetry() {
   await manualRetryTick(20_000).catch(() => null);
   revalidatePath("/");
 }
+
+/** Сторінка каналу → «Мають право, але не в каналі»: перевірити в Telegram і надіслати запрошення (порціями; далі продовжує сторінка й тік). */
+export async function startReinviteAction(fd: FormData) {
+  const key = str(fd, "key");
+  const { startReinvite, reinviteState } = await import("./telegram-access");
+  await startReinvite(key, str(fd, "text"), str(fd, "label"));
+  const st = await reinviteState(key);
+  revalidatePath(`/resources/${key}`);
+  redirect(`/resources/${encodeURIComponent(key)}?ok=${encodeURIComponent(`Запуск: перевірено ${st?.checked ?? 0}, уже в каналі ${st?.inChat ?? 0}, запрошено ${st?.sent ?? 0}.${st && !st.finishedAt ? " Решту Hub дошле сам — сторінку можна не оновлювати." : ""}`)}`);
+}
+export async function continueReinvite(key: string) {
+  const { reinviteTick } = await import("./telegram-access");
+  await reinviteTick(key, 20_000).catch(() => null);
+  revalidatePath(`/resources/${key}`);
+}

@@ -424,3 +424,90 @@ export async function accessTick() {
   const revocations = await processRevocations();
   return { ...ents, ...grants, ...revocations };
 }
+
+// ---------- «Мають право, але не в каналі»: ручна перевірка й запрошення (сторінка каналу) ----------
+// Явна дія власника з підтвердженням (як «Запросити» з картки): працює й без увімкненої автоматики доступу.
+// Право на канал: чинне право Hub (оффер чи вручну) або чинна підписка ZenEdu (учасниці клубу, яких запрошує ZenEdu).
+// Hub не знає, що людина в каналі (немає запису «joined»), — кожну перевіряємо в самому Telegram: хто вже в каналі,
+// нічого не отримує; решта — повідомлення з одноразовою кнопкою. Кожну людину — раз за запуск; хід — у налаштуваннях.
+export const REINVITE_TEXT = "{first_name}, бачимо, що ви зараз не в каналі клубу, хоча маєте чинне членство. Доєднуйтесь за кнопкою нижче.";
+export type ReinviteState = { runId: string; startedAt: string; until: string; text: string; label: string; total: number; checked: number; inChat: number; sent: number; noBot: number; failed: number; finishedAt: string | null; lockUntil?: string | null; lastError?: string | null };
+const reKey = (key: string) => `channel.reinvite:${key}`;
+const rightSql = (key: string, zenGraceH: number) => sql`(
+  exists (select 1 from entitlements e where e.person_id = p.id and e.resource_key = ${key} and e.revoked_at is null and (e.valid_until is null or e.valid_until > now()))
+  or exists (select 1 from subscriptions zs where zs.person_id = p.id and zs.source = 'zenedu' and (zs.status in ('active','trialing','past_due') or zs.current_period_end > now() - ${zenGraceH} * interval '1 hour')))`;
+/** Скільки людей з правом Hub не бачить у каналі: з ботом (можна написати) і без бота. */
+// уже надсилали за останню добу (будь-яким запуском) — повторно не пишемо, навіть якщо натиснути кнопку ще раз
+const recentSql = (key: string) => sql`exists (select 1 from events x where x.person_id = p.id and x.type = 'channel.reinvite' and x.payload->>'resource' = ${key} and x.created_at > now() - interval '1 day')`;
+export async function reinviteStats(resourceKey: string) {
+  const r = await db().execute(sql`
+    select count(*) filter (where i.chat_id is not null and i.blocked_at is null and not ${recentSql(resourceKey)})::int as reachable,
+      count(*) filter (where i.chat_id is not null and i.blocked_at is null and ${recentSql(resourceKey)})::int as recent,
+      count(*) filter (where i.chat_id is null or i.blocked_at is not null)::int as no_bot
+    from persons p left join identities i on i.person_id = p.id and i.bot_key = ${BOT_KEY}
+    left join memberships m on m.person_id = p.id and m.resource_key = ${resourceKey}
+    where ${rightSql(resourceKey, ZEN_GRACE_HOURS)} and (m.id is null or m.status <> 'joined')`);
+  const row = r.rows[0] as { reachable: number; recent: number; no_bot: number };
+  return { reachable: Number(row?.reachable ?? 0), recent: Number(row?.recent ?? 0), noBot: Number(row?.no_bot ?? 0) };
+}
+async function reinviteCandidates(resourceKey: string, runId: string, limit: number) {
+  const r = await db().execute(sql`
+    select p.id from persons p join identities i on i.person_id = p.id and i.bot_key = ${BOT_KEY} and i.chat_id is not null and i.blocked_at is null
+    left join memberships m on m.person_id = p.id and m.resource_key = ${resourceKey}
+    where ${rightSql(resourceKey, ZEN_GRACE_HOURS)} and (m.id is null or m.status <> 'joined')
+      and not exists (select 1 from events x where x.person_id = p.id and x.type = 'channel.reinvite' and x.payload->>'run' = ${runId})
+      and not ${recentSql(resourceKey)}
+    order by p.id limit ${limit}`);
+  return (r.rows as { id: number }[]).map((x) => Number(x.id));
+}
+export async function reinviteState(resourceKey: string): Promise<ReinviteState | null> {
+  const [s] = await db().select().from(schema.settings).where(eq(schema.settings.key, reKey(resourceKey)));
+  return (s?.value as ReinviteState | undefined) ?? null;
+}
+export async function startReinvite(resourceKey: string, text: string, label: string) {
+  const cur = await reinviteState(resourceKey);
+  if (cur && !cur.finishedAt && new Date(cur.until).getTime() > Date.now()) { await reinviteTick(resourceKey, 25_000); return cur; } // уже йде
+  const st = await reinviteStats(resourceKey);
+  const value: ReinviteState = { runId: String(Date.now()), startedAt: new Date().toISOString(), until: new Date(Date.now() + 3 * 3600_000).toISOString(),
+    text: (text || REINVITE_TEXT).slice(0, 900), label: (label || "Доєднатися до клубу").slice(0, 40), total: st.reachable, checked: 0, inChat: 0, sent: 0, noBot: st.noBot, failed: 0, finishedAt: null };
+  await db().insert(schema.settings).values({ key: reKey(resourceKey), value }).onConflictDoUpdate({ target: schema.settings.key, set: { value, updatedAt: new Date() } });
+  await reinviteTick(resourceKey, 25_000);
+  return value;
+}
+/** Порція перевірки й запрошень (~budget мс). Замок, щоб сторінка й тік не працювали одночасно. */
+export async function reinviteTick(resourceKey: string, budgetMs = 20_000) {
+  const cur = await reinviteState(resourceKey);
+  if (!cur || cur.finishedAt || new Date(cur.until).getTime() < Date.now()) return null;
+  const lock = new Date(Date.now() + budgetMs + 40_000).toISOString();
+  const got = (await db().execute(sql`update settings set value = jsonb_set(value, '{lockUntil}', to_jsonb(${lock}::text))
+    where key = ${reKey(resourceKey)} and (value->>'lockUntil' is null or (value->>'lockUntil')::timestamptz < now()) returning key`)).rows.length > 0;
+  if (!got) return null;
+  const res = (await channelResources()).find((x) => x.r.key === resourceKey);
+  let checked = 0, inChat = 0, sent = 0, failed = 0, err: string | null = null; let done = false;
+  try {
+    if (!res) throw new Error("Канал не підключено");
+    const t0 = Date.now();
+    while (Date.now() - t0 < budgetMs) {
+      const ids = await reinviteCandidates(resourceKey, cur.runId, 10);
+      if (!ids.length) { done = true; break; }
+      for (const pid of ids) {
+        if (Date.now() - t0 > budgetMs) break;
+        // позначка до дії: перерване не повториться в цьому запуску
+        await db().insert(events).values({ personId: pid, type: "channel.reinvite", source: "admin", payload: { resource: resourceKey, run: cur.runId } });
+        const ok = await inviteOne(res.r, res.cfg, pid, { text: cur.text, label: cur.label }).catch(() => null);
+        checked++; if (ok === "in_chat") inChat++; else if (ok === true) sent++; else failed++;
+        await new Promise((r) => setTimeout(r, 60));
+      }
+    }
+  } catch (e) { err = String(e).slice(0, 300); done = true; }
+  const now = (await reinviteState(resourceKey)) ?? cur;
+  const next: ReinviteState = { ...now, checked: now.checked + checked, inChat: now.inChat + inChat, sent: now.sent + sent, failed: now.failed + failed,
+    finishedAt: done ? new Date().toISOString() : null, lockUntil: null, lastError: err };
+  await db().insert(schema.settings).values({ key: reKey(resourceKey), value: next }).onConflictDoUpdate({ target: schema.settings.key, set: { value: next, updatedAt: new Date() } });
+  return next;
+}
+/** Для тіку: продовжити всі незавершені запуски. */
+export async function reinviteTickAll(budgetMs = 12_000) {
+  const rows = await db().select({ key: schema.settings.key }).from(schema.settings).where(sql`${schema.settings.key} like 'channel.reinvite:%' and ${schema.settings.value}->>'finishedAt' is null`);
+  for (const r of rows) await reinviteTick(r.key.slice("channel.reinvite:".length), budgetMs).catch(() => null);
+}
