@@ -3,7 +3,7 @@ import { Bot, MessageSquare, Check, X, Send, Save, Inbox } from "lucide-react";
 import Shell from "@/components/shell";
 import { Pill } from "@/components/ui";
 import { Section, Stat, Alert, EmptyState, KV, Field } from "@/components/ui/layout";
-import { Kebab, MenuAction, Switch, Checkbox } from "@/components/ui/controls";
+import { Kebab, MenuAction, Switch } from "@/components/ui/controls";
 import { navCounts, safe } from "@/lib/queries";
 import { assistantSettings, assistantStats, ticketList, actionLog, assistantLastError, DEFAULT_MODEL } from "@/lib/assistant";
 import { llmConfigured } from "@/lib/assistant/llm";
@@ -55,11 +55,10 @@ async function Tickets({ closed }: { closed: boolean }) {
       {t.team_note && <div style={{ marginTop: 10 }}><KV items={[{ k: "Вказівка команди", v: t.team_note }]} /></div>}
       {t.status === "open" && <form action={assistantTicketAction} style={{ marginTop: 12 }}>
         <input type="hidden" name="id" value={t.id} /><input type="hidden" name="op" value="note" />
-        <Field label="Вказівка асистентці" hint="Наприклад: «Повернення в ZenEdu оформлено» або «Доступ видано вручну». Асистентка врахує це, коли людина напише наступного разу.">
+        <Field label="Вказівка асистентці" hint="Асистентка виконає її протягом хвилини, напише людині результат і закриє звернення. Якщо не вийде, допише сюди причину.">
           <textarea name="note" rows={2} defaultValue="" />
         </Field>
-        <div style={{ margin: "8px 0 10px" }}><Checkbox name="sendNow" label="Написати людині зараз" hint="асистентка одразу повідомить людині лише результат за вказівкою, без «питання в роботі»" /></div>
-        <button className="btn sm" type="submit"><Send size={14} /> Передати вказівку</button>
+        <div className="row-actions" style={{ marginTop: 10 }}><button className="btn sm" type="submit"><Send size={14} /> Передати вказівку</button></div>
       </form>}
     </Section>)}
   </>;
@@ -86,7 +85,7 @@ function Settings({ st, hasKey, lastError }: { st: { enabled: boolean; actions: 
           <Switch name="enabled" defaultChecked={st.enabled} autoSubmit disabled={!hasKey} label="Олеся відповідає людям у Hub-боті" hint="відповіді, посилання в канал, кабінет, «Щиро», оффери й звернення команді" />
         </form>
         <form action={assistantSaveSettings} style={{ marginTop: 12 }}><input type="hidden" name="form" value="actions" />
-          <Switch name="actions" defaultChecked={st.actions} autoSubmit disabled={!hasKey} label="Олеся керує підписками Hub" hint="скасування автопродовження, пауза, компенсація днями (до 14, раз на 30 днів), повернення останнього платежу (до 14 днів після оплати, до 5 на добу, третє людині — відмова); не більше 3 дій на людину за добу. ZenEdu — лише через команду" />
+          <Switch name="actions" defaultChecked={st.actions} autoSubmit disabled={!hasKey} label="Олеся керує підписками Hub" hint="скасування автопродовження, пауза, компенсація днями (до 14, раз на 30 днів), повернення останнього платежу (до 14 днів після оплати, до 5 на добу, третє людині — відмова); не більше 3 дій на людину за добу. ZenEdu — лише через команду. Вказівки команди у зверненнях асистентка виконує й тоді, коли цей перемикач вимкнено" />
         </form>
       </Section>
       <form action={assistantSaveSettings}><input type="hidden" name="form" value="params" />
