@@ -9,7 +9,7 @@ import { periodDaysFromOfferName } from "./zenedu";
 import { installWebhook, sendToPerson, getBot, botToken } from "./bot";
 import { grantOffer, newLinkToken } from "./offers";
 import { magicLinkFor, onboardingConfigured, ensureAccountForPerson, hubChatFor } from "./onboarding";
-import { saveShchyroSettings as persistShchyroSettings, shchyroPushChanges, shchyroFullSync, shchyroCheck as runShchyroCheck, shchyroImport as runShchyroImport, shchyroStartAnalytics as runShchyroAnalytics, shchyroNotify, shchyroRegrant, shchyroSettings as readShchyroSettings, DEFAULT_RESOURCE } from "./shchyro";
+import { saveShchyroSettings as persistShchyroSettings, shchyroPushChanges, shchyroFullSync, shchyroCheck as runShchyroCheck, shchyroImport as runShchyroImport, shchyroStartAnalytics as runShchyroAnalytics, shchyroNotify, shchyroRegrant, shchyroEntitledFor, SHCHYRO_BOT_URL, shchyroSettings as readShchyroSettings, DEFAULT_RESOURCE } from "./shchyro";
 
 const { plans, persons, events, broadcasts, entitlements, resources, subscriptions, identities, accessLinks } = schema;
 
@@ -803,6 +803,22 @@ export async function shchyroRegrantPerson(fd: FormData) {
   const r = await shchyroRegrant({ personIds: [id] });
   revalidatePath(`/people/${id}`);
   redirect(`/people/${id}?${r.ok && r.granted ? "ok" : "err"}=${encodeURIComponent(r.ok && r.granted ? "Доступ передано в «Щиро» з чинною датою з Hub. Бот підхопить його за кілька секунд." : r.ok ? "У Hub немає чинного права на «Щиро»: передавати нічого." : `«Щиро» не прийняв: ${r.error}`)}`);
+}
+/**
+ * Надіслати людині посилання на «Щиро» ще раз (картка людини, як «Надіслати посилання ще раз» для каналу).
+ * Перед цим Hub передає боту чинну дату доступу, щоб посилання не вело на відмову. Явна дія власника.
+ */
+export async function shchyroSendLink(fd: FormData) {
+  const id = Number(fd.get("personId"));
+  const ent = await shchyroEntitledFor(id);
+  if (!ent) redirect(`/people/${id}?err=${encodeURIComponent("У Hub немає чинного права на «Щиро»: спершу видайте доступ.")}`);
+  const g = await shchyroRegrant({ personIds: [id] });
+  const until = ent.validUntil ? ent.validUntil.toLocaleDateString("uk-UA", { timeZone: "Europe/Kyiv" }) : null;
+  const sent = await sendToPerson(id, `{first_name}, ось ваше посилання на «Щиро»${until ? `. Доступ діє до ${until}` : ""}.`, { buttons: [{ text: "Відкрити «Щиро»", url: SHCHYRO_BOT_URL }] }).catch(() => false);
+  await db().insert(events).values({ personId: id, type: sent ? "shchyro.link_sent" : "shchyro.link_failed", source: "hub", payload: { regranted: g.ok && g.granted > 0, error: g.ok ? undefined : g.error } });
+  revalidatePath(`/people/${id}`);
+  const note = g.ok && g.granted ? "" : ` Але «Щиро» не прийняв дату доступу: ${g.error ?? "невідома помилка"}.`;
+  redirect(`/people/${id}?${sent && !note ? "ok" : "err"}=${encodeURIComponent(sent ? `Посилання на «Щиро» надіслано в бот.${note}` : "Не доставлено: людина не запускала Hub-бота або заблокувала його.")}`);
 }
 /** Масово: передати в «Щиро» чинні дати всім, хто має право в Hub і кому Hub їх ще не передав. */
 export async function shchyroRegrantAll() {
