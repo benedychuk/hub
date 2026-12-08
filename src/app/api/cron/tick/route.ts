@@ -22,12 +22,13 @@ export async function GET(req: Request) {
     // фонове ручне списання з дашборда («Списати з усіх, у кого не пройшло») — першим: решта тіку (перерахунок доступів) довга,
     // і в кінці черги списання не встигало за ліміт функції
     const manualRetry = await manualRetryTick(15_000).catch((e) => ({ error: String(e).slice(0, 200) }));
+    // автосписання — одразу після ручного: це зобов'язання перед людьми, тож воно не має залежати від того, чи встигла решта тіку
+    const payments = await chargeDue().catch((e) => ({ error: String(e).slice(0, 200) }));
     // ручна перевірка «мають право, але не в каналі» зі сторінки каналу, якщо запущена (дошле решту, коли сторінку закрили)
     await import("@/lib/telegram-access").then((m) => m.reinviteTickAll(10_000)).catch(() => null);
     const funnels = await processDue();
     const deletions = await processDeletions().catch((e) => ({ error: String(e).slice(0, 200) }));
     const access = await accessTick().catch((e) => ({ error: String(e).slice(0, 200) }));
-    const payments = await chargeDue().catch((e) => ({ error: String(e).slice(0, 200) }));
     const cabinets = await ensureHubCabinets().catch((e) => ({ error: String(e).slice(0, 200) })); // кабінет платформи кожному, хто оплатив через Hub
     const products = await syncProductAccess().catch((e) => ({ error: String(e).slice(0, 200) })); // доступ до цифрових продуктів за офферами
     const shchyro = await shchyroPushChanges().catch((e) => ({ error: String(e).slice(0, 200) })); // grant/revoke у бота «Щиро» за змінами прав (лише коли автоматика увімкнена)

@@ -326,6 +326,11 @@ export async function processDue(limit = 100) {
   const due = await d.select().from(funnelEnrollments).where(and(eq(funnelEnrollments.status, "active"), isNotNull(funnelEnrollments.nextAt), lte(funnelEnrollments.nextAt, new Date()))).orderBy(asc(funnelEnrollments.nextAt)).limit(limit);
   let sent = 0, finished = 0, failed = 0;
   for (const e of due) {
+    // атомарно забираємо крок собі на 10 хв: тіки, що збіглися, не надішлють той самий крок двічі; afterSend ставить справжній час
+    // наступного кроку, а якщо функцію перерве посеред надсилання — крок повториться через 10 хв
+    const [mine] = await d.update(funnelEnrollments).set({ nextAt: new Date(Date.now() + 10 * 60_000) })
+      .where(and(eq(funnelEnrollments.id, e.id), eq(funnelEnrollments.status, "active"), lte(funnelEnrollments.nextAt, new Date()))).returning({ id: funnelEnrollments.id });
+    if (!mine) continue;
     const [f] = await d.select({ name: funnels.name, settings: funnels.settings, isActive: funnels.isActive }).from(funnels).where(eq(funnels.id, e.funnelId));
     if (!f?.isActive) { await d.update(funnelEnrollments).set({ nextAt: null }).where(eq(funnelEnrollments.id, e.id)); continue; } // воронку зупинено: чекаємо
     const steps = await activeSteps(e.funnelId);

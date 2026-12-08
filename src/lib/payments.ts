@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lte, notInArray, or, sql } from "drizzle-orm";
 import { createHmac } from "crypto";
 import { db, schema } from "@/db";
 import type { OfferSettings } from "@/db/schema";
@@ -106,7 +106,7 @@ export async function beginPayment(personId: number, planKey: string, kind: "fir
   const amount = kind === "first" ? (trial ? Number(pl.trialPrice ?? 0) : Number(pl.price)) : s.verifyAmount;
   const attemptKind = kind === "first" ? "first" : kind === "migrate" ? "migrate" : "card";
   if (kind === "first" && amount <= 0) throw new Error("Безкоштовний пробний період без картки поки не підтримується");
-  const [a] = await d.insert(paymentAttempts).values({ orderReference: `tmp-${Date.now()}`, personId, planId: pl.id, subscriptionId: hubSub?.id ?? null, kind: attemptKind, amount: String(amount.toFixed(2)), currency: pl.currency, mode: c.mode, raw: { zenSubId: zenSub?.id ?? null } }).returning();
+  const [a] = await d.insert(paymentAttempts).values({ orderReference: `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, personId, planId: pl.id, subscriptionId: hubSub?.id ?? null, kind: attemptKind, amount: String(amount.toFixed(2)), currency: pl.currency, mode: c.mode, raw: { zenSubId: zenSub?.id ?? null } }).returning();
   const orderReference = `hub-${a.id}-${Date.now().toString(36)}`;
   await d.update(paymentAttempts).set({ orderReference }).where(eq(paymentAttempts.id, a.id));
   const label = kind === "first" ? `${pl.name}${trial ? " · пробний період" : ""}` : kind === "migrate" ? "Прив'язка картки для переїзду в Hub (повертається)" : "Перевірка картки (повертається)";
@@ -136,6 +136,9 @@ export async function handleCallback(body: WfpResponse) {
   if (!a) return { ok: false, reason: "unknown order" };
   const c = creds(a.mode as "test" | "live");
   if (!verifyResponse(c, body)) { await d.insert(events).values({ personId: a.personId, type: "payment.bad_signature", source: "wayforpay", payload: { ref } }); return { ok: false, reason: "bad signature" }; }
+  // ключ тестового мерчанта WayForPay публічний (є в документації): у бойовому режимі тестовий «успішний платіж» міг би підробити
+  // будь-хто й отримати доступ. Тож тестові спроби в бойовому режимі не застосовуємо
+  if (a.mode === "test" && (await paymentSettings()).mode === "live") { await d.insert(events).values({ personId: a.personId, type: "payment.test_ignored", source: "wayforpay", payload: { ref } }); return { ok: false, reason: "test attempt in live mode" }; }
   await applyResult(a, body, c);
   return { ok: true, creds: c };
 }
@@ -191,11 +194,15 @@ export async function applyResult(a: Attempt, r: WfpResponse, c: Creds) {
   // відмову вже зараховано (напр. «Wait 3ds data» у відповіді Charge): пізній підсумок WayForPay (Expired через 10 хв) не рахуємо вдруге
   if (["declined", "expired", "error"].includes(fresh.status) && status !== "Approved") return;
   const base = { reasonCode: String(r.reasonCode ?? ""), reason: r.reason ? String(r.reason) : null, cardPan: r.cardPan ? String(r.cardPan) : null, recToken: r.recToken ? String(r.recToken) : null, raw: r as Record<string, unknown>, processedAt: new Date() };
+  // результат одного платежу може прийти одночасно кількома шляхами (вебхук WayForPay, відповідь CHARGE, сторінка /pay/done
+  // з CHECK_STATUS): перевірка вище не захищає від гонки, тож застосовує лише той, чий умовний update змінив рядок
   if (status === "Approved") {
-    await d.update(paymentAttempts).set({ ...base, status: "approved" }).where(eq(paymentAttempts.id, a.id));
+    const [won] = await d.update(paymentAttempts).set({ ...base, status: "approved" }).where(and(eq(paymentAttempts.id, a.id), notInArray(paymentAttempts.status, ["approved", "refunded"]))).returning({ id: paymentAttempts.id });
+    if (!won) return;
     await onApproved({ ...fresh, ...base, status: "approved" }, r, c);
   } else if (["Declined", "Expired"].includes(status)) {
-    await d.update(paymentAttempts).set({ ...base, status: status === "Expired" ? "expired" : "declined" }).where(eq(paymentAttempts.id, a.id));
+    const [won] = await d.update(paymentAttempts).set({ ...base, status: status === "Expired" ? "expired" : "declined" }).where(and(eq(paymentAttempts.id, a.id), eq(paymentAttempts.status, "pending"))).returning({ id: paymentAttempts.id });
+    if (!won) return;
     if (fresh.kind === "renewal") await onRenewalFailed(fresh, String(r.reason ?? status));
     else await d.insert(events).values({ personId: fresh.personId, type: "payment.declined", source: "wayforpay", payload: { attemptId: a.id, kind: fresh.kind, reason: r.reason, code: r.reasonCode } });
   } else if (status === "Refunded" || status === "Voided") {
@@ -226,7 +233,9 @@ async function onApproved(a: Attempt, r: WfpResponse, c: Creds) {
     // новий оффер, повторна разова покупка або ручне поновлення після невдалих списань
     const oneTime = pl?.paymentType === "one_time";
     const trial = Boolean(pl && !oneTime && pl.trialDays > 0 && !hubSub && a.kind === "first");
-    const extend = hubSub?.currentPeriodEnd && hubSub.currentPeriodEnd > now && (a.kind === "manual" || oneTime);
+    // оплачений період ще триває (повторна оплата посеред періоду чи пробного): новий період додається до кінця чинного, а не з сьогодні,
+    // інакше людина втрачала б уже оплачені дні
+    const extend = hubSub?.currentPeriodEnd && hubSub.currentPeriodEnd > now;
     // переведення з ZenEdu (оффер із «Доступно учасницям ZenEdu», що відкриває клуб): оплачені дні ZenEdu не губляться —
     // період Hub починається з кінця підписки ZenEdu, а команда отримує звернення скасувати ZenEdu
     const zenCarry = a.kind === "first" && pl?.settings?.allowZenMembers && (await opensClub(pl.entitlements)) ? await liveZenSub(a.personId) : null;
@@ -371,8 +380,16 @@ export async function chargeSubscription(subId: number) {
   const [p] = await d.select().from(persons).where(eq(persons.id, s.personId));
   const st = await paymentSettings(); const c = creds(st.mode);
   const amount = Number(s.price);
+  // списання цієї підписки вже йде (тік, кнопка «Списати зараз», ручний повтор збіглися): друге не запускаємо
+  const [inflight] = await d.select({ id: paymentAttempts.id }).from(paymentAttempts).where(and(eq(paymentAttempts.subscriptionId, s.id), eq(paymentAttempts.kind, "renewal"), eq(paymentAttempts.status, "pending"), sql`${paymentAttempts.createdAt} > now() - interval '3 minutes'`)).limit(1);
+  if (inflight) return { ok: false, reason: "списання вже йде" };
+  // атомарне захоплення: рядок підписки змінює лише той, хто бачив його в тому самому стані (updated_at), паралельний виклик
+  // отримує 0 рядків і нічого не списує. Мілісекунди — бо драйвер віддає час з точністю до мілісекунд
+  const [mine] = await d.update(subscriptions).set({ nextRetryAt: chargeTime(addDays(new Date(), 1)), updatedAt: new Date() })
+    .where(and(eq(subscriptions.id, s.id), sql`date_trunc('milliseconds', ${subscriptions.updatedAt}) = ${s.updatedAt.toISOString()}::timestamptz`)).returning({ id: subscriptions.id });
+  if (!mine) return { ok: false, reason: "списання вже йде" };
   if (pm.provider === "monobank") return chargeMono(s, pm, pl ?? null, amount, st.mode);
-  const [a] = await d.insert(paymentAttempts).values({ orderReference: `tmp-${Date.now()}`, personId: s.personId, planId: s.planId, subscriptionId: s.id, kind: "renewal", amount: amount.toFixed(2), currency: s.currency, mode: c.mode, recToken: pm.recToken, cardPan: pm.cardPan }).returning();
+  const [a] = await d.insert(paymentAttempts).values({ orderReference: `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, personId: s.personId, planId: s.planId, subscriptionId: s.id, kind: "renewal", amount: amount.toFixed(2), currency: s.currency, mode: c.mode, recToken: pm.recToken, cardPan: pm.cardPan }).returning();
   const orderReference = `hub-${a.id}-${Date.now().toString(36)}`;
   await d.update(paymentAttempts).set({ orderReference }).where(eq(paymentAttempts.id, a.id));
   // одразу зсуваємо спробу, щоб паралельний тік не списав двічі
@@ -404,7 +421,7 @@ export async function chargeSubscription(subId: number) {
 /** Автосписання за карткою, збереженою в monobank (оплата за токеном з ініціативи Hub). Результат — одразу або вебхуком. */
 async function chargeMono(s: Sub, pm: typeof paymentMethods.$inferSelect, pl: typeof plans.$inferSelect | null, amount: number, mode: "test" | "live") {
   const d = db();
-  const [a] = await d.insert(paymentAttempts).values({ orderReference: `tmp-${Date.now()}`, personId: s.personId, planId: s.planId, subscriptionId: s.id, kind: "renewal", amount: amount.toFixed(2), currency: s.currency, mode, provider: "monobank", recToken: pm.recToken, cardPan: pm.cardPan }).returning();
+  const [a] = await d.insert(paymentAttempts).values({ orderReference: `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, personId: s.personId, planId: s.planId, subscriptionId: s.id, kind: "renewal", amount: amount.toFixed(2), currency: s.currency, mode, provider: "monobank", recToken: pm.recToken, cardPan: pm.cardPan }).returning();
   const orderReference = `hub-${a.id}-${Date.now().toString(36)}`;
   await d.update(paymentAttempts).set({ orderReference }).where(eq(paymentAttempts.id, a.id));
   await d.update(subscriptions).set({ nextRetryAt: chargeTime(addDays(new Date(), 1)), updatedAt: new Date() }).where(eq(subscriptions.id, s.id)); // як і для WayForPay: паралельний тік не спише двічі
@@ -431,7 +448,14 @@ export async function chargeDue(limit = 20) {
   const due = await d.select().from(subscriptions).where(and(eq(subscriptions.source, "hub"), inArray(subscriptions.status, ["active", "trialing", "past_due"]), eq(subscriptions.cancelAtPeriodEnd, false), isNull(subscriptions.pausedAt), sql`${subscriptions.paymentMethodId} is not null`,
     or(and(eq(subscriptions.status, "past_due"), lte(subscriptions.nextRetryAt, now)), and(inArray(subscriptions.status, ["active", "trialing"]), lte(subscriptions.nextChargeAt, now), or(isNull(subscriptions.nextRetryAt), lte(subscriptions.nextRetryAt, now)))))).orderBy(asc(subscriptions.nextChargeAt)).limit(limit);
   let charged = 0, failed = 0;
-  for (const s of due) { const r = await chargeSubscription(s.id); if (r.ok) charged++; else failed++; }
+  for (const s of due) {
+    // атомарно забираємо підписку собі: два тіки, що збіглися (Vercel Cron може надіслати виклик двічі, довгий тік накладається
+    // на наступний), не спишуть ту саму підписку двічі. Рядок змінює лише перший, другий пропускає
+    const [mine] = await d.update(subscriptions).set({ nextRetryAt: chargeTime(addDays(new Date(), 1)), updatedAt: new Date() })
+      .where(and(eq(subscriptions.id, s.id), or(isNull(subscriptions.nextRetryAt), lte(subscriptions.nextRetryAt, now)))).returning({ id: subscriptions.id });
+    if (!mine) continue;
+    const r = await chargeSubscription(s.id); if (r.ok) charged++; else failed++;
+  }
   return { due: due.length, charged, failed };
 }
 
