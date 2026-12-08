@@ -36,7 +36,7 @@ export default async function Shchyro({ searchParams }: { searchParams: Promise<
   const sp = await searchParams;
   const tab = TABS.some((t) => t[0] === sp.tab) ? sp.tab! : "overview";
   const configured = shchyroConfigured();
-  const [counts, res, plans, st] = await Promise.all([navCounts(), resourceList(), planList(), safe(() => shchyroSettings(), { fullSync: false, enabled: false, resourceKey: "shchyro.access", pushedIds: [] as number[], lastSync: null, lastPush: null, lastCheck: null })]);
+  const [counts, res, plans, st] = await Promise.all([navCounts(), resourceList(), planList(), safe(() => shchyroSettings(), { fullSync: false, enabled: false, resourceKey: "shchyro.access", pushedIds: [] as number[], pushedUntil: {} as Record<string, string | null>, lastSync: null, lastPush: null, lastCheck: null })]);
   const entitled = await safe(() => shchyroEntitled(st.resourceKey), [] as Entitled[]);
   const resource = res.find((r) => r.key === st.resourceKey);
   const inPlans = plans.filter((p) => Object.keys((p.entitlements ?? {}) as Record<string, string>).includes(st.resourceKey));
@@ -147,7 +147,7 @@ async function People({ configured, sp, entitled, link }: { configured: boolean;
       <tbody>{slice.map((x) => { const p = people[x.user_id]; const ent = entitledTg.has(x.user_id); return <tr key={x.user_id}>
         <td>{p ? <Link href={`/people/${p.id}`}>{p.name}</Link> : <span>{[x.first_name, x.last_name].filter(Boolean).join(" ") || "без імені"} <Pill tone="mute">немає в Hub</Pill></span>}{x.username ? <div className="fld-h">@{x.username}</div> : null}</td>
         <td className="mono">{x.user_id}</td>
-        <td>{x.access.is_admin ? <Pill tone="moon">адмін</Pill> : x.access.is_active ? <Pill tone="good">відкрито</Pill> : <Pill tone="mute">закрито</Pill>}{x.access.source && x.access.is_active ? <div className="fld-h">{x.access.source === "hub" ? "з Hub" : x.access.source === "manual" ? "вручну в «Щиро»" : x.access.source}</div> : null}</td>
+        <td>{x.access.is_admin ? <Pill tone="moon">адмін</Pill> : x.access.has_access ? <Pill tone="good">відкрито</Pill> : x.access.is_active ? <Pill tone="warn">не діє</Pill> : <Pill tone="mute">закрито</Pill>}{x.access.source && x.access.is_active ? <div className="fld-h">{x.access.source === "hub" ? "з Hub" : x.access.source === "manual" ? "вручну в «Щиро»" : x.access.source}</div> : null}</td>
         <td>{ent ? <Pill tone="good">є</Pill> : <Pill tone="mute">немає</Pill>}{!x.access.is_admin && ent !== x.access.has_access && <div className="fld-h" style={{ color: "var(--warn)" }}>розбіжність</div>}</td>
         <td className="num">{n(x.total_messages)}</td><td className="num">{n(x.sessions_count)}</td>
         <td>{x.profile_version ? <Pill tone="moon">v{x.profile_version}</Pill> : <span className="fld-h">ще немає</span>}</td>

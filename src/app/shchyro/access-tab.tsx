@@ -3,11 +3,11 @@ import { Bot, RefreshCw, Download, Save, Activity, KeyRound } from "lucide-react
 import { Pill } from "@/components/ui";
 import { Section, Field, FormRow, KV, Alert, EmptyState } from "@/components/ui/layout";
 import { Switch, Checkbox } from "@/components/ui/controls";
-import { saveShchyroSettings, shchyroSyncNow, shchyroCheck, shchyroImport, shchyroQuickGrant, sendAccessApologies } from "@/lib/actions";
+import { saveShchyroSettings, shchyroSyncNow, shchyroCheck, shchyroImport, shchyroQuickGrant, sendAccessApologies, shchyroRegrantAll } from "@/lib/actions";
 import { apologyCandidates, type ApologyCandidate } from "@/lib/compensation";
 import { ConfirmSubmitButton } from "@/components/ui/confirm";
 import { Send } from "lucide-react";
-import { shchyroConfigured, shchyroBaseUrl, shchyroSettings, shchyroEntitled, hubBuyerGaps, type Entitled, type HubBuyerGap } from "@/lib/shchyro";
+import { shchyroConfigured, shchyroBaseUrl, shchyroSettings, shchyroEntitled, hubBuyerGaps, needsGrant, type Entitled, type HubBuyerGap } from "@/lib/shchyro";
 import { onboardingConfigured } from "@/lib/onboarding";
 import { date } from "@/lib/format";
 import { safe } from "@/lib/queries";
@@ -16,11 +16,14 @@ import { dateTime } from "@/lib/format";
 /** Вкладка «Доступ»: Hub керує списком доступу бота через його API (push-модель за ТЗ), список тих, хто має право, швидка видача. */
 export default async function AccessTab({ resources, people }: { resources: { key: string; name: string; kind: string }[]; people: Record<number, { id: number; name: string }> }) {
   const configured = shchyroConfigured();
-  const st = await safe(() => shchyroSettings(), { fullSync: false, enabled: false, resourceKey: "shchyro.access", pushedIds: [] as number[], lastSync: null, lastPush: null, lastCheck: null });
+  const st = await safe(() => shchyroSettings(), { fullSync: false, enabled: false, resourceKey: "shchyro.access", pushedIds: [] as number[], pushedUntil: {} as Record<string, string | null>, lastSync: null, lastPush: null, lastCheck: null });
   const entitledRows = await safe(() => shchyroEntitled(st.resourceKey), [] as Entitled[]);
   const entitled = entitledRows.length;
+  const pushedSet = new Set(st.pushedIds);
+  const stale = entitledRows.filter((e) => pushedSet.has(e.telegramUserId) && needsGrant(e, pushedSet, st.pushedUntil)).length;
+  const unsent = entitledRows.filter((e) => !pushedSet.has(e.telegramUserId)).length;
   const SRC: Record<string, string> = { manual: "ручне право", plan: "тариф", zenedu: "підписка ZenEdu" };
-  const ls = st.lastSync; const lp = st.lastPush as { at?: string; granted?: number; revoked?: number; failed?: number; pending?: number; error?: string | null } | null; const lc = st.lastCheck as { at?: string; ok?: boolean; error?: string; active_count?: number } | null;
+  const ls = st.lastSync; const lp = st.lastPush as { at?: string; granted?: number; extended?: number; revoked?: number; failed?: number; pending?: number; error?: string | null } | null; const lc = st.lastCheck as { at?: string; ok?: boolean; error?: string; active_count?: number } | null;
   const gaps = await safe(() => hubBuyerGaps(onboardingConfigured()), [] as HubBuyerGap[]);
   const noRight = gaps.filter((g) => g.problems.includes("no_right")); const offOnes = gaps.filter((g) => g.problems.includes("automation_off")); const notPushed = gaps.filter((g) => g.problems.includes("not_pushed"));
   const noRightPlans = [...new Set(noRight.map((g) => g.plan))];
@@ -44,7 +47,7 @@ export default async function AccessTab({ resources, people }: { resources: { ke
         { k: "Право, яке відкриває бота", v: resources.find((r) => r.key === st.resourceKey)?.name ?? st.resourceKey, mono: true },
         { k: "Мають право зараз", v: entitled, mono: true },
         { k: "Відкрито Hub у боті", v: st.pushedIds.length, mono: true },
-        { k: "Останній тік", v: lp?.at ? `${dateTime(lp.at)} · +${lp.granted ?? 0} / −${lp.revoked ?? 0}${lp.failed ? ` · помилок ${lp.failed}` : ""}${lp.pending ? ` · у черзі ${lp.pending}` : ""}` : "ще не було", mono: true },
+        { k: "Останній тік", v: lp?.at ? `${dateTime(lp.at)} · +${lp.granted ?? 0} / −${lp.revoked ?? 0}${lp.extended ? ` · дат оновлено ${lp.extended}` : ""}${lp.failed ? ` · помилок ${lp.failed}` : ""}${lp.pending ? ` · у черзі ${lp.pending}` : ""}` : "ще не було", mono: true },
         { k: "Зв'язок", v: lc?.at ? `${dateTime(lc.at)} · ${lc.ok ? `є, активних у боті ${lc.active_count ?? 0}` : `немає: ${lc.error ?? ""}`}` : "не перевірявся", mono: true },
       ]} />
       {ls && <div style={{ marginTop: 12 }}><Alert tone={ls.ok ? (ls.mode === "preview" ? "info" : "ok") : "bad"}>
@@ -72,6 +75,12 @@ export default async function AccessTab({ resources, people }: { resources: { ke
             <div className="fld"><span className="fld-l">&nbsp;</span><button className="btn" type="submit" disabled={!configured}><RefreshCw size={15} /> Звірити зі «Щиро»</button></div>
           </FormRow>
         </form>
+        {(stale > 0 || unsent > 0) && <form action={shchyroRegrantAll} style={{ marginTop: 12 }}><Alert tone="warn">
+          {stale > 0 && <>У {stale} {stale === 1 ? "людини" : "людей"} у «Щиро» може стояти стара дата закінчення: підписку продовжено або пробний перейшов в оплату, а бот про це не дізнався. </>}
+          {unsent > 0 && <>{unsent} ще не передано в бот{st.enabled ? " (черга тіку)" : ", бо автоматика вимкнена"}. </>}
+          Кнопка передає в «Щиро» чинні дати з Hub і лише відкриває доступ, нікого не закриває.
+          <div className="row-actions" style={{ marginTop: 8 }}><ConfirmSubmitButton className="btn sm" title="Передати доступ у «Щиро»" confirmLabel={`Передати ${stale + unsent}`} message={`Hub передасть у «Щиро» доступ із чинною датою закінчення для ${stale + unsent} людей, які мають право в Hub. Нікого не буде закрито й нікому нічого не надішлеться.`} disabled={!configured}><KeyRound size={14} /> Передати чинні дати ({stale + unsent})</ConfirmSubmitButton></div>
+        </Alert></form>}
         <div className="row-actions" style={{ marginTop: 12 }}>
           <form action={shchyroCheck}><button className="btn" type="submit" disabled={!configured}><Activity size={15} /> Перевірити зв'язок</button></form>
           <form action={shchyroImport} className="row-actions">
@@ -94,7 +103,7 @@ export default async function AccessTab({ resources, people }: { resources: { ke
     <div className="grid g21" style={{ marginTop: 16 }}>
       <Section title="Хто має право зараз" description="Право дає тариф із ресурсом «Щиро», ручна видача в картці людини або перехідний режим ZenEdu. Саме цей список Hub передає боту.">
         {entitledRows.length ? <div className="tbl"><table><thead><tr><th>Людина</th><th>Telegram ID</th><th>Джерело</th><th>Діє до</th><th>У боті</th></tr></thead><tbody>
-          {entitledRows.slice(0, 300).map((e) => <tr key={e.personId}><td>{people[e.personId] ? <Link href={`/people/${e.personId}`}>{people[e.personId].name}</Link> : `#${e.personId}`}</td><td className="mono">{e.telegramUserId}</td><td>{SRC[e.source] ?? e.source}{e.planKey && e.source === "plan" ? <span className="fld-h"> {e.planKey}</span> : null}</td><td className="mono">{e.validUntil ? date(e.validUntil) : "безстроково"}</td><td>{st.pushedIds.includes(e.telegramUserId) ? <Pill tone="good">відкрито</Pill> : <Pill tone="warn">у черзі</Pill>}</td></tr>)}
+          {entitledRows.slice(0, 300).map((e) => <tr key={e.personId}><td>{people[e.personId] ? <Link href={`/people/${e.personId}`}>{people[e.personId].name}</Link> : `#${e.personId}`}</td><td className="mono">{e.telegramUserId}</td><td>{SRC[e.source] ?? e.source}{e.planKey && e.source === "plan" ? <span className="fld-h"> {e.planKey}</span> : null}</td><td className="mono">{e.validUntil ? date(e.validUntil) : "безстроково"}</td><td>{!pushedSet.has(e.telegramUserId) ? <Pill tone="warn">у черзі</Pill> : needsGrant(e, pushedSet, st.pushedUntil) ? <Pill tone="warn">стара дата</Pill> : <Pill tone="good">відкрито</Pill>}</td></tr>)}
         </tbody></table>{entitledRows.length > 300 && <p className="fld-h">Показано 300 із {entitledRows.length}.</p>}</div> : <EmptyState title="Поки ніхто не має права на «Щиро»" text="Додайте ресурс «Бот Щиро» до тарифу або видайте право вручну нижче." action={<Link href="/offers" className="btn sm">Оффери</Link>} />}
       </Section>
       <div className="form aside-sticky">

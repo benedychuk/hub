@@ -9,7 +9,7 @@ import { periodDaysFromOfferName } from "./zenedu";
 import { installWebhook, sendToPerson, getBot, botToken } from "./bot";
 import { grantOffer, newLinkToken } from "./offers";
 import { magicLinkFor, onboardingConfigured, ensureAccountForPerson, hubChatFor } from "./onboarding";
-import { saveShchyroSettings as persistShchyroSettings, shchyroPushChanges, shchyroFullSync, shchyroCheck as runShchyroCheck, shchyroImport as runShchyroImport, shchyroStartAnalytics as runShchyroAnalytics, shchyroNotify, shchyroSettings as readShchyroSettings, DEFAULT_RESOURCE } from "./shchyro";
+import { saveShchyroSettings as persistShchyroSettings, shchyroPushChanges, shchyroFullSync, shchyroCheck as runShchyroCheck, shchyroImport as runShchyroImport, shchyroStartAnalytics as runShchyroAnalytics, shchyroNotify, shchyroRegrant, shchyroSettings as readShchyroSettings, DEFAULT_RESOURCE } from "./shchyro";
 
 const { plans, persons, events, broadcasts, entitlements, resources, subscriptions, identities, accessLinks } = schema;
 
@@ -796,6 +796,20 @@ export async function shchyroStartAnalytics() {
   const r = await runShchyroAnalytics();
   revalidatePath("/shchyro");
   redirect(r.ok ? "/shchyro?tab=analytics&ok=" + encodeURIComponent("Звіт формується: кілька хвилин. Оновіть сторінку, щоб побачити результат.") : "/shchyro?tab=analytics&err=" + encodeURIComponent(r.status === 409 ? "Звіт уже формується, зачекайте." : `Не вдалося запустити: ${r.error}`));
+}
+/** Передати людині доступ у «Щиро» зараз із чинною датою закінчення з Hub (картка людини). */
+export async function shchyroRegrantPerson(fd: FormData) {
+  const id = Number(fd.get("personId"));
+  const r = await shchyroRegrant({ personIds: [id] });
+  revalidatePath(`/people/${id}`);
+  redirect(`/people/${id}?${r.ok && r.granted ? "ok" : "err"}=${encodeURIComponent(r.ok && r.granted ? "Доступ передано в «Щиро» з чинною датою з Hub. Бот підхопить його за кілька секунд." : r.ok ? "У Hub немає чинного права на «Щиро»: передавати нічого." : `«Щиро» не прийняв: ${r.error}`)}`);
+}
+/** Масово: передати в «Щиро» чинні дати всім, хто має право в Hub і кому Hub їх ще не передав. */
+export async function shchyroRegrantAll() {
+  const r = await shchyroRegrant({ budgetMs: 45_000 });
+  revalidatePath("/shchyro");
+  const msg = `Передано в «Щиро»: ${r.granted}${r.failed ? `, помилок ${r.failed}${r.error ? ` (${r.error})` : ""}` : ""}.${r.left ? ` Лишилось ${r.left}: натисніть ще раз.` : ""}`;
+  redirect(`/shchyro?tab=access&${r.ok ? "ok" : "err"}=${encodeURIComponent(msg)}`);
 }
 /** Повідомлення людині від імені бота «Щиро» з картки людини. */
 export async function shchyroNotifyPerson(fd: FormData) {

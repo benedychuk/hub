@@ -26,11 +26,11 @@ export const DEFAULT_RESOURCE = "shchyro.access";
 export const SHCHYRO_BOT_URL = "https://t.me/m_kravchuk_ai_bot";
 const TIMEOUT_MS = 8_000;
 const PUSH_BATCH = 60; // grant/revoke за один тік: укладається в хвилину й не б'є по «Щиро»
-const KEYS = { fullSync: "shchyro.full_sync", enabled: "shchyro.push_enabled", resource: "shchyro.resource_key", pushed: "shchyro.pushed_ids", lastSync: "shchyro.last_sync", lastPush: "shchyro.last_push", lastCheck: "shchyro.last_check" } as const;
+const KEYS = { fullSync: "shchyro.full_sync", enabled: "shchyro.push_enabled", resource: "shchyro.resource_key", pushed: "shchyro.pushed_ids", pushedUntil: "shchyro.pushed_until", lastSync: "shchyro.last_sync", lastPush: "shchyro.last_push", lastCheck: "shchyro.last_check" } as const;
 
 export type ShchyroResult<T = Record<string, unknown>> = { ok: true; status: number; data: T } | { ok: false; status: number; error: string; data?: Record<string, unknown> };
 export type SyncSummary = { at: string; mode: "preview" | "reconcile"; ok: boolean; error?: string; total_received?: number; activated?: number; deactivated?: number; protected_untouched?: number; unchanged?: number; applied?: boolean; activated_ids?: number[]; deactivated_ids?: number[]; limit?: number; kept_zenedu?: number };
-export type ShchyroAccess = { is_active: boolean; is_admin: boolean; has_access: boolean; source: string | null; note: string; added_at: string | null; removed_at: string | null };
+export type ShchyroAccess = { is_active: boolean; is_admin: boolean; has_access: boolean; source: string | null; note: string; added_at: string | null; removed_at: string | null; expires_at?: string | null };
 export type ShchyroClientRow = { user_id: number; username: string | null; first_name: string | null; last_name: string | null; created_at: string; last_seen_at: string; total_messages: number; sessions_count: number; is_blocked: boolean; admin_notes: string; access: ShchyroAccess; profile_version: number };
 export type ShchyroClientCard = { user_id: number; found: boolean; access: ShchyroAccess; client: Omit<ShchyroClientRow, "access" | "profile_version"> | null; profile: { summary_text: string; data: Record<string, unknown>; version: number; updated_at: string | null } | null; window_chars?: number; consolidation_threshold_chars?: number; sessions: { id: number; started_at: string; last_activity_at: string; messages_count: number; opened_by: string | null }[]; summaries_count: number; messages: { id: number; role: string; content: string; created_at: string; archived: boolean }[] };
 export type ShchyroRun = { id: number; status: string; started_at: string; finished_at: string | null; started_by: string | null; clients_analyzed: number; prompt_tokens: number; completion_tokens: number; total_tokens: number; error: string | null; report_md?: string; stats?: Record<string, unknown> };
@@ -43,7 +43,7 @@ export function shchyroConfigured() { return Boolean(process.env.SHCHYRO_API_URL
 export function shchyroBaseUrl() { return (process.env.SHCHYRO_API_URL ?? "").replace(/\/$/, ""); }
 
 export async function shchyroSettings() {
-  if (!hasDb()) return { fullSync: false, enabled: false, resourceKey: DEFAULT_RESOURCE, pushedIds: [] as number[], lastSync: null as SyncSummary | null, lastPush: null as Record<string, unknown> | null, lastCheck: null as Record<string, unknown> | null };
+  if (!hasDb()) return { fullSync: false, enabled: false, resourceKey: DEFAULT_RESOURCE, pushedIds: [] as number[], pushedUntil: {} as Record<string, string | null>, lastSync: null as SyncSummary | null, lastPush: null as Record<string, unknown> | null, lastCheck: null as Record<string, unknown> | null };
   const rows = await db().select().from(settings).where(inArray(settings.key, Object.values(KEYS)));
   const m = Object.fromEntries(rows.map((r) => [r.key, r.value]));
   return {
@@ -53,6 +53,8 @@ export async function shchyroSettings() {
     fullSync: m[KEYS.fullSync] === true,
     resourceKey: typeof m[KEYS.resource] === "string" && m[KEYS.resource] ? String(m[KEYS.resource]) : DEFAULT_RESOURCE,
     pushedIds: Array.isArray(m[KEYS.pushed]) ? (m[KEYS.pushed] as number[]).map(Number).filter((n) => n > 0) : [],
+    // яку дату закінчення Hub останньою передав кожній людині: без неї продовження не доїжджало б до «Щиро»
+    pushedUntil: (m[KEYS.pushedUntil] && typeof m[KEYS.pushedUntil] === "object" ? m[KEYS.pushedUntil] : {}) as Record<string, string | null>,
     lastSync: (m[KEYS.lastSync] as SyncSummary | undefined) ?? null,
     lastPush: (m[KEYS.lastPush] as Record<string, unknown> | undefined) ?? null,
     lastCheck: (m[KEYS.lastCheck] as Record<string, unknown> | undefined) ?? null,
@@ -155,10 +157,17 @@ const grantBody = (e: Entitled) => ({
   note: e.source === "manual" ? `Hub: ручне право${e.validUntil ? ` до ${e.validUntil.toLocaleDateString("uk-UA")}` : ""}` : e.source === "zenedu" ? `Hub: підписка ZenEdu${e.validUntil ? ` до ${e.validUntil.toLocaleDateString("uk-UA")}` : ""}` : `Hub: тариф ${e.planKey ?? ""}${e.validUntil ? ` до ${e.validUntil.toLocaleDateString("uk-UA")}` : ""}`,
 });
 
+/** Дата закінчення, яку Hub передає в «Щиро» (ISO або null для безстрокового права). */
+const untilIso = (e: Entitled) => e.validUntil ? e.validUntil.toISOString() : null;
+/** Людині треба (повторно) передати доступ: її ще не передавали або в Hub змінилась дата закінчення. */
+export const needsGrant = (e: Entitled, pushed: Set<number>, until: Record<string, string | null>) =>
+  !pushed.has(e.telegramUserId) || !(String(e.telegramUserId) in until) || until[String(e.telegramUserId)] !== untilIso(e);
+
 /**
  * Тік: порівнює, хто має право зараз, зі знімком тих, кому Hub уже відкрив доступ у «Щиро»,
- * і надсилає grant новим та revoke тим, у кого право зникло. Знімок оновлюється лише
- * успішними викликами, тому недоступність «Щиро» просто відкладає зміну до наступного тіку.
+ * і надсилає grant новим і тим, у кого змінилась дата закінчення (продовження, перехід із пробного),
+ * та revoke тим, у кого право зникло. Знімок оновлюється лише успішними викликами, тому
+ * недоступність «Щиро» просто відкладає зміну до наступного тіку.
  * Revoke іде лише тим, кого Hub сам колись увімкнув: ручні записи панелі «Щиро» й усе, що було
  * до переїзду, ця функція не чіпає — для цього є щоденна звірка.
  */
@@ -168,14 +177,15 @@ export async function shchyroPushChanges() {
   if (!shchyroConfigured()) return { skipped: "not_configured" as const };
   const entitled = await shchyroEntitled(st.resourceKey);
   const byTg = new Map(entitled.map((e) => [e.telegramUserId, e]));
-  const pushed = new Set(st.pushedIds);
-  const toGrant = entitled.filter((e) => !pushed.has(e.telegramUserId)).slice(0, PUSH_BATCH);
+  const pushed = new Set(st.pushedIds); const until = { ...st.pushedUntil };
+  const toGrant = entitled.filter((e) => needsGrant(e, pushed, until)).slice(0, PUSH_BATCH);
   const zen = pushed.size ? await zenProtectedTgIds() : new Set<number>();
   const toRevoke = [...pushed].filter((tg) => !byTg.has(tg) && !zen.has(tg)).slice(0, PUSH_BATCH); // учасниць ZenEdu не вимикаємо
-  let granted = 0, revoked = 0, failed = 0; let lastError: string | null = null;
+  let granted = 0, extended = 0, revoked = 0, failed = 0; let lastError: string | null = null;
   for (const e of toGrant) {
+    const again = pushed.has(e.telegramUserId);
     const r = await shchyroGrant(grantBody(e));
-    if (r.ok) { pushed.add(e.telegramUserId); granted++; await logEvent(e.personId, "shchyro.granted", { source: e.source, plan: e.planKey, until: e.validUntil }); }
+    if (r.ok) { pushed.add(e.telegramUserId); until[String(e.telegramUserId)] = untilIso(e); if (again) extended++; else granted++; await logEvent(e.personId, again ? "shchyro.extended" : "shchyro.granted", { source: e.source, plan: e.planKey, until: e.validUntil }); }
     else { failed++; lastError = r.error; await logEvent(e.personId, "shchyro.error", { op: "grant", error: r.error, status: r.status }); }
   }
   if (toRevoke.length) {
@@ -183,14 +193,42 @@ export async function shchyroPushChanges() {
     const pid = new Map(ps.map((p) => [p.tg, p.id]));
     for (const tg of toRevoke) {
       const r = await shchyroRevoke({ user_id: tg, reason: "expired", note: "Hub: право закінчилось або підписку завершено" });
-      if (r.ok || r.status === 403) { pushed.delete(tg); if (r.ok) revoked++; await logEvent(pid.get(tg) ?? null, r.ok ? "shchyro.revoked" : "shchyro.error", r.ok ? { telegram_user_id: tg } : { op: "revoke", error: r.error, status: r.status, telegram_user_id: tg }); }
+      if (r.ok || r.status === 403) { pushed.delete(tg); delete until[String(tg)]; if (r.ok) revoked++; await logEvent(pid.get(tg) ?? null, r.ok ? "shchyro.revoked" : "shchyro.error", r.ok ? { telegram_user_id: tg } : { op: "revoke", error: r.error, status: r.status, telegram_user_id: tg }); }
       else { failed++; lastError = r.error; await logEvent(pid.get(tg) ?? null, "shchyro.error", { op: "revoke", error: r.error, status: r.status, telegram_user_id: tg }); }
     }
   }
-  const summary = { at: new Date().toISOString(), entitled: entitled.length, granted, revoked, failed, pending: Math.max(0, entitled.filter((e) => !pushed.has(e.telegramUserId)).length), error: lastError };
+  const summary = { at: new Date().toISOString(), entitled: entitled.length, granted, extended, revoked, failed, pending: entitled.filter((e) => needsGrant(e, pushed, until)).length, error: lastError };
   await setSetting(KEYS.pushed, [...pushed]);
+  await setSetting(KEYS.pushedUntil, until);
   await setSetting(KEYS.lastPush, summary);
   return summary;
+}
+
+/**
+ * Ручна передача доступу в «Щиро» тим, хто має право в Hub, але в боті доступ не діє.
+ * Це дія адміністратора з кнопки, тому вона працює й тоді, коли автоматика вимкнена; лише відкриває доступ
+ * (grant з поточною датою закінчення з Hub), нікого не закриває. Знімок оновлюється, щоб автоматика,
+ * якщо її увімкнено, знала, що людину передано.
+ */
+export async function shchyroRegrant(opts: { personIds?: number[]; budgetMs?: number } = {}) {
+  const st = await shchyroSettings();
+  if (!shchyroConfigured()) return { ok: false as const, error: "SHCHYRO_API_URL або SHCHYRO_API_SECRET не задані", granted: 0, failed: 0, left: 0 };
+  const all = await shchyroEntitled(st.resourceKey);
+  const pushed = new Set(st.pushedIds); const until = { ...st.pushedUntil };
+  // для однієї людини передаємо завжди; масово — лише тим, кому Hub ще не передав чинну дату
+  const list = opts.personIds ? all.filter((e) => opts.personIds!.includes(e.personId)) : all.filter((e) => needsGrant(e, pushed, until));
+  const stop = Date.now() + (opts.budgetMs ?? 50_000);
+  let granted = 0, failed = 0; let lastError: string | null = null;
+  for (const e of list) {
+    if (Date.now() > stop) break;
+    const r = await shchyroGrant(grantBody(e));
+    if (r.ok) { pushed.add(e.telegramUserId); until[String(e.telegramUserId)] = untilIso(e); granted++; await logEvent(e.personId, "shchyro.regranted", { source: e.source, plan: e.planKey, until: e.validUntil }); }
+    else { failed++; lastError = r.error; await logEvent(e.personId, "shchyro.error", { op: "regrant", error: r.error, status: r.status }); }
+  }
+  // знімок оновлюємо лише для автоматики: коли вона вимкнена, Hub і далі нічого не закриває сам
+  await setSetting(KEYS.pushed, [...pushed]);
+  await setSetting(KEYS.pushedUntil, until);
+  return { ok: failed === 0, error: lastError ?? undefined, granted, failed, left: Math.max(0, list.length - granted - failed) };
 }
 
 /**
@@ -238,7 +276,7 @@ export async function shchyroFullSync(opts: { preview?: boolean; force?: boolean
     total_received: Number(d.total_received ?? ids.length), activated: Number(d.activated ?? 0), deactivated: Number(d.deactivated ?? 0), protected_untouched: Number(d.protected_untouched ?? 0), unchanged: Number(d.unchanged ?? 0), applied: d.applied === true,
     activated_ids: Array.isArray(d.activated_ids) ? (d.activated_ids as number[]).slice(0, 200) : [], deactivated_ids: Array.isArray(d.deactivated_ids) ? (d.deactivated_ids as number[]).slice(0, 200) : [], limit: d.limit != null ? Number(d.limit) : undefined, kept_zenedu: kept };
   await setSetting(KEYS.lastSync, summary);
-  if (r.ok && mode === "reconcile" && summary.applied) await setSetting(KEYS.pushed, ids); // знімок вирівняно з повним списком
+  if (r.ok && mode === "reconcile" && summary.applied) await setSetting(KEYS.pushed, ids); // знімок вирівняно з повним списком; дати закінчення тік передасть окремо
   await logEvent(null, r.ok ? "shchyro.sync" : r.status === 409 ? "shchyro.sync_blocked" : "shchyro.error", { ...summary, by: opts.by ?? "cron", activated_ids: undefined, deactivated_ids: undefined });
   return summary;
 }
@@ -304,7 +342,8 @@ export async function hubBuyerGaps(onboardingOn: boolean): Promise<HubBuyerGap[]
     where s.source = 'hub' and ${allow}
       and exists (select 1 from payment_attempts pa where pa.subscription_id = s.id and pa.mode = 'live' and pa.status = 'approved')
     order by s.person_id, (pl.entitlements ? ${st.resourceKey}) desc, s.started_at desc`)).rows as { person_id: number; telegram_user_id: string | number; name: string; plan: string; started_at: string | null; has_right: boolean; has_cabinet: boolean }[];
-  const entitled = new Set((await shchyroEntitled(st.resourceKey)).map((e) => e.personId));
+  const ents = new Map((await shchyroEntitled(st.resourceKey)).map((e) => [e.personId, e]));
+  const entitled = new Set(ents.keys());
   const pushed = new Set(st.pushedIds);
   const out: HubBuyerGap[] = [];
   for (const r of rows) {
@@ -312,7 +351,7 @@ export async function hubBuyerGaps(onboardingOn: boolean): Promise<HubBuyerGap[]
     // оффер без права «Щиро» (напр., клуб окремо від «Щиро») — не проблема: людина «Щиро» не купувала
     if (!r.has_right && !entitled.has(r.person_id)) { /* «Щиро» не входить в оффер */ }
     else if (!st.enabled) problems.push("automation_off");
-    else if (!pushed.has(Number(r.telegram_user_id))) problems.push("not_pushed");
+    else if (!pushed.has(Number(r.telegram_user_id)) || (ents.get(r.person_id) && needsGrant(ents.get(r.person_id)!, pushed, st.pushedUntil))) problems.push("not_pushed");
     if (onboardingOn && !r.has_cabinet) problems.push("no_cabinet");
     if (problems.length) out.push({ personId: r.person_id, name: r.name, telegramUserId: Number(r.telegram_user_id), plan: r.plan, since: r.started_at ? new Date(r.started_at) : null, problems });
   }
