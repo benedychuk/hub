@@ -1,4 +1,4 @@
-import { verifyWebAppInitData, upsertPersonFromWebApp, recordStreamVisit } from "@/lib/streams";
+import { verifyWebAppInitData, upsertPersonFromWebApp, recordStreamVisit, isClubMember } from "@/lib/streams";
 import { hasDb } from "@/db";
 
 export const dynamic = "force-dynamic";
@@ -12,6 +12,8 @@ export async function POST(req: Request) {
   const code = v.startParam.startsWith("ev_") ? v.startParam.slice(3) : "";
   if (!code) return Response.json({ ok: false, error: "no_stream" }, { status: 400 });
   const personId = await upsertPersonFromWebApp(v.user);
+  // етери лише для учасниць клубу (рішення 2026-11-17): те саме правило, що й у кабінеті (streams/watch)
+  if (!(await isClubMember(personId))) return Response.json({ ok: false, error: "not_member" }, { status: 403 });
   const st = await recordStreamVisit(code, personId, v.user.id, "miniapp");
   if (!st) return Response.json({ ok: false, error: "not_found" }, { status: 404 });
   return Response.json({ ok: true, title: st.title, url: st.youtubeUrl, startsAt: st.startsAt });

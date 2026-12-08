@@ -1,9 +1,9 @@
-import { createHmac, randomBytes } from "crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "crypto";
 import { eq, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { accessGraceHours, subscriptionAllowsSql } from "./access-rule";
 import { addTag } from "./funnels";
-import { clubAccess } from "./club";
+import { clubAccess, clubMemberSql } from "./club";
 
 /**
  * Етери клубу: посилання-прокладка фіксує Telegram ID кожного, хто перейшов на трансляцію.
@@ -65,7 +65,7 @@ export function verifyWebAppInitData(initData: string, botToken: string, maxAgeS
   const check = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join("\n");
   const secret = createHmac("sha256", "WebAppData").update(botToken).digest();
   const calc = createHmac("sha256", secret).update(check).digest("hex");
-  if (calc !== hash) return null;
+  if (!/^[0-9a-f]{64}$/.test(hash) || !timingSafeEqual(Buffer.from(calc, "hex"), Buffer.from(hash, "hex"))) return null;
   const authDate = Number(params.get("auth_date") ?? 0);
   if (!authDate || Date.now() / 1000 - authDate > maxAgeSec) return null;
   try {
@@ -82,10 +82,11 @@ async function memberSql() {
   return sql.raw(subscriptionAllowsSql("s", grace));
 }
 export async function streamList() {
-  const live = await memberSql();
+  // учасниця — за єдиним правилом клубу (club.ts), а не будь-яка чинна підписка («Щиро», курс)
+  const member = await clubMemberSql("v.person_id");
   return (await db().execute(sql`
     select st.*, count(v.id)::int as visitors,
-      count(v.id) filter (where exists (select 1 from subscriptions s where s.person_id = v.person_id and ${live}))::int as members
+      count(v.id) filter (where ${member})::int as members
     from streams st left join stream_visits v on v.stream_id = st.id
     group by st.id order by st.starts_at desc`)).rows as (Record<string, unknown> & { id: number; code: string; title: string; youtube_url: string | null; starts_at: string; tag: string | null; visitors: number; members: number })[];
 }
@@ -102,8 +103,8 @@ export async function streamDetail(id: number) {
       exists (select 1 from subscriptions s where s.person_id = v.person_id and s.source = 'hub' and ${live}) as hub
     from stream_visits v join persons p on p.id = v.person_id
     where v.stream_id = ${id} order by v.first_at`)).rows as { person_id: number; telegram_user_id: string | number; via: string; clicks: number; first_at: string; username: string | null; name: string; zen: boolean; hub: boolean }[];
-  // скільки учасниць клубу зараз загалом — щоб бачити охоплення етеру
-  const [m] = (await d.execute(sql`select count(distinct s.person_id)::int as c from subscriptions s where ${live}`)).rows as { c: number }[];
+  // скільки учасниць клубу зараз загалом — щоб бачити охоплення етеру (те саме правило, що й доступ до клубу)
+  const [m] = (await d.execute(sql`select count(*)::int as c from persons p where ${await clubMemberSql("p.id")}`)).rows as { c: number }[];
   return {
     s, members: m?.c ?? 0,
     visitors: visitors.map((v): StreamVisitor => ({ personId: v.person_id, name: v.name, username: v.username, telegramUserId: Number(v.telegram_user_id), via: v.via, clicks: v.clicks, firstAt: v.first_at, zen: v.zen, hub: v.hub })),

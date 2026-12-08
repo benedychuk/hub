@@ -267,12 +267,20 @@ export async function handleThread(personId: number, reason: string | null, st: 
     }
   }
   // криза — без смайликів; інакше не більше 2, без крапок у кінці абзаців
-  const text = c.silent ? "" : polish(finalText, { maxEmoji: c.crisis ? 0 : 2 });
+  let text = c.silent ? "" : polish(finalText, { maxEmoji: c.crisis ? 0 : 2 });
+  // запобіжник від повторів: відповідь майже така сама, як уже надіслана за добу (типово «передала команді, вони перевірять»),
+  // не надсилаємо, якщо разом із нею немає дії чи кнопки. Криза — завжди надсилається
+  const repeated = text && !c.crisis && !c.buttons.length && !c.after.length ? await repeatOf(personId, text) : null;
+  if (repeated) {
+    await d.insert(events).values({ personId, type: "assistant.repeat_suppressed", source: "assistant", payload: { text, similarTo: repeated } });
+    text = "";
+  }
   if (text) {
     const { sendToPersonMsg } = await import("../bot");
     const mid = await sendToPersonMsg(personId, text, { buttons: c.buttons, disablePreview: true }).catch(() => null);
     await d.insert(events).values({ personId, type: mid ? "bot.reply" : "bot.reply_failed", source: "assistant", payload: { text, buttons: c.buttons.map((b) => b.text), did: c.did, message_id: mid } });
-  } else if (!c.handedOff && reason !== "team_note") {
+  } else if (!c.handedOff && !repeated && reason !== "team_note" && substantive(hist)) {
+    // мовчання на «дякую», «ок», реакцію — нормальне; звернення лише коли людина справді щось питала
     await createTicket(personId, { kind: "other", silent: true, summary: "Асистентка не сформувала відповідь: подивіться діалог у «Чатах»." });
   }
   // окремі повідомлення (посилання в канал, оффер) — після тексту; і навіть якщо тексту немає, обіцяне не губиться
@@ -280,10 +288,43 @@ export async function handleThread(personId: number, reason: string | null, st: 
   return { replied: Boolean(text), handedOff: c.handedOff, did: c.did };
 }
 
+/** Нормалізований текст для порівняння: без смайликів, розділових знаків і регістру. */
+const words = (t: string) => new Set(t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter((w) => w.length > 2));
+const HANDOFF_RE = /передал[аи]?[^.!?]{0,60}(команд|технічн)|питання\s+(вже\s+)?в\s+роботі|команда\s+(перевір|зв'яж|поверн)/i;
+/** Чи повторює текст одну з відповідей асистентки за добу. Повертає ту відповідь або null. */
+async function repeatOf(personId: number, text: string): Promise<string | null> {
+  const prev = (await db().execute(sql`select payload->>'text' as text from events where person_id = ${personId} and type = 'bot.reply' and source = 'assistant'
+    and created_at > now() - interval '1 day' order by created_at desc limit 5`)).rows as { text: string | null }[];
+  const a = words(text);
+  for (const p of prev) {
+    if (!p.text) continue;
+    const b = words(p.text); const inter = [...a].filter((w) => b.has(w)).length;
+    const jaccard = inter / Math.max(1, new Set([...a, ...b]).size);
+    // те саме за змістом, або обидві — коротке «передала команді», поки звернення ще відкрите
+    if (jaccard >= 0.6) return p.text;
+    if (text.length < 260 && HANDOFF_RE.test(text) && HANDOFF_RE.test(p.text) && (await hasOpenTicket(personId))) return p.text;
+  }
+  return null;
+}
+async function hasOpenTicket(personId: number) {
+  const [r] = (await db().execute(sql`select 1 from assistant_tickets where person_id = ${personId} and status = 'open' limit 1`)).rows;
+  return Boolean(r);
+}
+/** Останнє повідомлення людини — питання чи прохання, а не «дякую», «ок» чи реакція. */
+function substantive(hist: Hist[]) {
+  const last = [...hist].reverse().find((h) => h.type === "bot.message");
+  const t = (last?.text ?? "").trim();
+  if (!t) return Boolean(last?.media && last.media !== "sticker");
+  if (/\?/.test(t)) return true;
+  // подяка чи згода («дякую, все працює», «ок, чекаю») без питання — відповідати не обов'язково
+  if (t.length <= 12 || (t.length < 60 && /^(дякую|дякуємо|спасибі|ок|окей|ok|добре|гаразд|зрозуміло|ясно|супер|чудово|ага|угу|thanks?|\+)/iu.test(t))) return false;
+  return true;
+}
+
 const FALLBACK = "Дякую, повідомлення отримала. Перевіряю інформацію і повернуся з відповіддю";
 async function fallbackReply(personId: number) {
-  // не частіше разу на годину, щоб під час збою не повторювати те саме
-  const [r] = (await db().execute(sql`select 1 from events where person_id = ${personId} and type = 'bot.reply' and source = 'assistant' and payload->>'fallback' = 'true' and created_at > now() - interval '1 hour' limit 1`)).rows;
+  // не частіше разу на 12 год: під час збою ШІ людина не отримує той самий текст на кожне повідомлення
+  const [r] = (await db().execute(sql`select 1 from events where person_id = ${personId} and type = 'bot.reply' and source = 'assistant' and payload->>'fallback' = 'true' and created_at > now() - interval '12 hours' limit 1`)).rows;
   if (r) return;
   const { sendToPersonMsg } = await import("../bot");
   const mid = await sendToPersonMsg(personId, FALLBACK).catch(() => null);
