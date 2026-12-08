@@ -1109,13 +1109,18 @@ export async function assistantTicketAction(fd: FormData) {
   if (op === "note") {
     const note = str(fd, "note").trim();
     if (!note) redirect("/assistant?err=" + encodeURIComponent("Напишіть вказівку для асистентки"));
+    if (t.status !== "open") redirect("/assistant?err=" + encodeURIComponent("Звернення вже закрито"));
     await db().update(schema.assistantTickets).set({ teamNote: note.slice(0, 2000) }).where(eq(schema.assistantTickets.id, id));
     await db().insert(events).values({ personId: t.personId, type: "assistant.team_note", source: "hub", payload: { ticketId: id, note: note.slice(0, 500), by: me?.email ?? "admin" } });
-    // за замовчуванням вказівка лише зберігається: асистентка врахує її, коли людина напише; «Написати людині зараз» — повідомити результат одразу
-    const now = fd.get("sendNow") === "on";
-    if (now) { const { assistantWake } = await import("./assistant"); await assistantWake(t.personId); }
+    // асистентка виконує вказівку одразу (протягом хвилини): дії, повідомлення людині з результатом, і закриває звернення.
+    // Не вдалося — звернення лишається відкритим, причина дописується в нього.
+    const { assistantWake, assistantSettings } = await import("./assistant");
+    const { llmConfigured } = await import("./assistant/llm");
+    const ready = llmConfigured() && (await assistantSettings()).enabled;
+    if (ready) await assistantWake(t.personId);
     revalidatePath("/assistant");
-    redirect("/assistant?ok=" + encodeURIComponent(now ? "Вказівку передано: асистентка напише людині результат протягом хвилини" : "Вказівку збережено: асистентка врахує її, коли людина напише"));
+    if (!ready) redirect("/assistant?err=" + encodeURIComponent("Вказівку збережено, але асистентка вимкнена: виконайте вручну або увімкніть її в налаштуваннях"));
+    redirect("/assistant?ok=" + encodeURIComponent("Вказівку передано: асистентка виконає її протягом хвилини і закриє звернення. Якщо не вийде — допише причину у звернення"));
   }
   const status = op === "reject" ? "rejected" : "done";
   await db().update(schema.assistantTickets).set({ status, resolvedBy: me?.email ?? "admin", resolvedAt: new Date() }).where(eq(schema.assistantTickets.id, id));

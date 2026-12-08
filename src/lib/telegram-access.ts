@@ -78,9 +78,14 @@ export async function syncEntitlementsFromSubscriptions() {
   const d = db();
   const rows = await d.select({ s: subscriptions, ents: plans.entitlements }).from(subscriptions).innerJoin(plans, eq(plans.id, subscriptions.planId))
     .where(eq(subscriptions.source, "hub"));
+  // усі чинні права з підписок одним запитом (раніше — окремий запит на кожну підписку й кожне право щохвилини:
+  // з ростом кількості підписок тік не вкладався в ліміт функції)
+  const open = await d.select().from(entitlements).where(and(sql`${entitlements.subscriptionId} is not null`, isNull(entitlements.revokedAt)));
+  const bySub = new Map<number, (typeof open)[number][]>();
+  for (const e of open) { const l = bySub.get(e.subscriptionId!) ?? []; l.push(e); bySub.set(e.subscriptionId!, l); }
   const grace = await accessGraceHours(); const now = new Date();
   let granted = 0, closed = 0;
-  for (const { s, ents } of rows) { const r = await syncSubEntitlements(s, ents, grace, now); granted += r.granted; closed += r.closed; }
+  for (const { s, ents } of rows) { const r = await syncSubEntitlements(s, ents, grace, now, bySub.get(s.id) ?? []); granted += r.granted; closed += r.closed; }
   return { granted, closed };
 }
 /** Те саме для однієї підписки (після ручного списання: без перерахунку всіх підписок Hub). */
@@ -88,22 +93,23 @@ export async function syncEntitlementsForSubscription(subId: number) {
   const d = db();
   const [row] = await d.select({ s: subscriptions, ents: plans.entitlements }).from(subscriptions).innerJoin(plans, eq(plans.id, subscriptions.planId)).where(eq(subscriptions.id, subId));
   if (!row) return { granted: 0, closed: 0 };
-  return syncSubEntitlements(row.s, row.ents, await accessGraceHours(), new Date());
+  const open = await d.select().from(entitlements).where(and(eq(entitlements.subscriptionId, subId), isNull(entitlements.revokedAt)));
+  return syncSubEntitlements(row.s, row.ents, await accessGraceHours(), new Date(), open);
 }
-async function syncSubEntitlements(s: typeof subscriptions.$inferSelect, ents: Record<string, string> | null, grace: number, now: Date) {
+async function syncSubEntitlements(s: typeof subscriptions.$inferSelect, ents: Record<string, string> | null, grace: number, now: Date, open: (typeof entitlements.$inferSelect)[]) {
   const d = db(); let granted = 0, closed = 0;
     // єдине правило: активна підписка або грейс після кінця періоду; пауза закриває одразу
     const allowed = subscriptionAllows(s, grace, now);
     const until = accessEnd(s, grace);
     for (const key of Object.keys(ents ?? {})) {
-      const [ex] = await d.select().from(entitlements).where(and(eq(entitlements.personId, s.personId), eq(entitlements.resourceKey, key), eq(entitlements.subscriptionId, s.id), isNull(entitlements.revokedAt)));
+      const ex = open.find((e) => e.personId === s.personId && e.resourceKey === key);
       if (allowed) {
         if (!ex) { await d.insert(entitlements).values({ personId: s.personId, resourceKey: key, subscriptionId: s.id, grantedBy: "subscription", quota: ents?.[key] || null, validUntil: until }); granted++; }
         else if ((ex.validUntil?.getTime() ?? 0) !== (until?.getTime() ?? 0)) await d.update(entitlements).set({ validUntil: until }).where(eq(entitlements.id, ex.id));
       } else if (ex) { await d.update(entitlements).set({ revokedAt: now }).where(eq(entitlements.id, ex.id)); closed++; }
     }
     // права, які прибрали з оффера, але зберегли тим, хто вже оплатив: живуть разом із підпискою (продовження подовжує, кінець закриває)
-    const kept = await d.select().from(entitlements).where(and(eq(entitlements.subscriptionId, s.id), eq(entitlements.grantedBy, "grandfathered"), isNull(entitlements.revokedAt)));
+    const kept = open.filter((e) => e.grantedBy === "grandfathered");
     for (const ex of kept) {
       if (ents && ex.resourceKey in ents) continue; // право знову в оффері — ним керує цикл вище
       if (!allowed) { await d.update(entitlements).set({ revokedAt: now }).where(eq(entitlements.id, ex.id)); closed++; }
@@ -297,7 +303,7 @@ export async function reconcile(limit = 200) {
   let checked = 0, fixed = 0;
   for (const { r, cfg } of await channelResources()) {
     const rows = await d.select({ m: memberships, tg: persons.telegramUserId }).from(memberships).innerJoin(persons, eq(persons.id, memberships.personId))
-      .where(and(eq(memberships.resourceKey, r.key), inArray(memberships.status, ["joined", "invited"]))).limit(limit);
+      .where(and(eq(memberships.resourceKey, r.key), inArray(memberships.status, ["joined", "invited"]))).orderBy(sql`${memberships.lastCheckedAt} asc nulls first`).limit(limit); // давно не перевірені першими: з понад 200 учасницями інакше щодня перевірялись би ті самі
     for (const { m, tg } of rows) {
       try {
         const cm = await bot.api.getChatMember(cfg.chatId!, tg);

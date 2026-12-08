@@ -24,7 +24,10 @@ export default async function PayPage({ params, searchParams }: { params: Promis
   const publicView = !ok && pl && kind === "first" && Boolean(hubBot?.username);
   const botHref = hubBot?.username && pl ? `https://t.me/${hubBot.username}?start=o_${pl.id}` : "#";
   const oneTime = pl?.paymentType === "one_time";
-  const trial = kind === "first" && pl && !oneTime && pl.trialDays > 0;
+  // пробний — лише для першої підписки на цей оффер (як у beginPayment): хто вже мав підписку, платить повну ціну,
+  // і сторінка не має обіцяти пробну суму, якої на сторінці WayForPay не буде
+  const [hadSub] = personId && pl && kind === "first" ? await db().select({ id: schema.subscriptions.id }).from(schema.subscriptions).where(and(eq(schema.subscriptions.personId, personId), eq(schema.subscriptions.source, "hub"), eq(schema.subscriptions.planId, pl.id))).limit(1) : [];
+  const trial = kind === "first" && pl && !oneTime && pl.trialDays > 0 && !hadSub;
   const amount = kind === "first" ? (trial ? Number(pl!.trialPrice ?? 0) : Number(pl?.price ?? 0)) : st.verifyAmount;
   const d = pl?.design ?? {}; const os = pl?.settings ?? {};
   const title = d.titleMode === "custom" && d.title ? d.title : pl?.name ?? "";

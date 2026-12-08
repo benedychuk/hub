@@ -11,7 +11,7 @@ import { enroll, matchEntry, matchStartLink, onButtonClick, stopAllForPerson, en
 import { onChatMember, onJoinRequest, onMyChatMember } from "./telegram-access";
 import { linkAccountToPerson, magicLinkFor, onboardingConfigured, ensureAccountForPerson, botLoginPending, botLoginConfirm } from "./onboarding";
 import { fillVars, hasVars } from "./vars";
-import { recordStreamVisit } from "./streams";
+import { isClubMember, recordStreamVisit } from "./streams";
 import { mediaOf, saveMedia, startRecording, recordMessage, REC_KEYS, type RecKeyboard } from "./funnel-recorder";
 
 /** Клавіатура під полем вводу під час запису кроків воронки. */
@@ -79,6 +79,8 @@ export function getBot() {
       return;
     }
     if (payload.startsWith("ev_")) { // етер: записуємо, хто перейшов, і даємо кнопку на трансляцію
+      // етери лише для учасниць клубу (рішення 2026-11-17), те саме правило, що й у кабінеті
+      if (!(await isClubMember(personId))) { await ctx.reply("Етери доступні учасницям клубу. Оформити підписку можна в розділі «Тарифи».", { reply_markup: new InlineKeyboard().text("Тарифи", "plans") }); return; }
       const st = await recordStreamVisit(payload.slice(3), personId, ctx.from.id, "bot");
       if (!st) { await ctx.reply("Цей етер не знайдено. Перевірте посилання в каналі."); return; }
       const when = st.startsAt.toLocaleString("uk-UA", { timeZone: "Europe/Kyiv", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
@@ -239,7 +241,11 @@ export function getBot() {
     // асистентка «Олеся» (якщо увімкнена в «Асистент»): відповідає сама за ~20–80 с; інакше — як раніше
     const { assistantTake } = await import("./assistant");
     if (await assistantTake(personId)) return;
+    // автовідповідь — не на кожне повідомлення: людина, що пише кілька повідомлень поспіль, отримує її раз на 6 год
+    const [recent] = (await db().execute(sql`select 1 from events where person_id = ${personId} and type = 'bot.autoreply' and created_at > now() - interval '6 hours' limit 1`)).rows;
+    if (recent) return;
     await ctx.reply("Дякую! Повідомлення отримано, команда відповість у робочі години.");
+    await db().insert(events).values({ personId, type: "bot.autoreply", source: "hub", payload: {} });
   });
 
   bot.on("chat_member", async (ctx) => {
