@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { STANDARD_VARS } from "@/lib/vars";
 import { notFound } from "next/navigation";
-import { Eye, Play, Pause, Copy, Trash2, Tag, Plus, Link2, Bot, Users } from "lucide-react";
+import { Eye, Play, Pause, Copy, Trash2, Tag, Plus, Link2, Bot, Users, CreditCard } from "lucide-react";
 import Shell from "@/components/shell";
 import { Pill } from "@/components/ui";
 import { PageHeader, Section, Field, FormRow, Alert, KV, Stat, Row, EmptyState } from "@/components/ui/layout";
-import { Kebab, MenuAction, MenuLink, MenuSep, Switch, Checkbox, AutoSubmitToggleClient } from "@/components/ui/controls";
+import { Kebab, MenuAction, MenuLink, MenuSep, Switch, Checkbox, AutoSubmitToggleClient, RadioCards } from "@/components/ui/controls";
+import { paymentSettings } from "@/lib/payments";
+import { monoConfigured } from "@/lib/monobank";
 import { Modal } from "@/components/modal";
 import { CoverInput, StepText } from "@/components/funnel-ui";
 import { OfferPaymentFields } from "@/components/offer-ui";
@@ -29,6 +31,10 @@ export default async function OfferEditor({ params, searchParams }: { params: Pr
   const [counts, d, prods, res, bl, zen] = await Promise.all([navCounts(), isNew ? Promise.resolve(null) : offerDetail(Number(id)), productPicker(), resourceList(), botList(), offerList()]);
   if (!isNew && !d) notFound();
   const pl = d?.pl ?? null; const design = pl?.design ?? {}; const st = pl?.settings ?? {};
+  // шлюз оплати: загальний (Налаштування → Оплати) і чи є токен monobank для поточного режиму
+  const pay = await paymentSettings().catch(() => null);
+  const payMode = pay?.mode ?? "test"; const monoReady = monoConfigured(payMode);
+  const generalGw = !pay || pay.provider === "wayforpay" || !monoReady ? "WayForPay" : pay.provider === "monobank" ? "monobank для всіх" : "monobank для тестувальників, решта WayForPay";
   const tab = isNew ? "general" : TABS.some((t) => t[0] === sp.tab) ? sp.tab! : "general";
   const botUser = bl.find((b) => b.key === "hub")?.username ?? null;
   const ents = pl?.entitlements ?? {}; const products = pl?.products ?? [];
@@ -118,6 +124,13 @@ export default async function OfferEditor({ params, searchParams }: { params: Pr
         <div className="form">
           <Section title="Обмеження продажів">
             <FormRow><Field label="Продажі до" hint="після цієї дати оплата недоступна"><input name="salesEndAt" type="datetime-local" defaultValue={toDateTimeInput(pl.salesEndAt)} /></Field><Field label="Кількість місць" hint={`зайнято ${d!.spots}; порожньо = без обмеження`}><input name="spotsLimit" type="number" min={0} defaultValue={pl.spotsLimit ?? ""} /></Field></FormRow>
+          </Section>
+          <Section title="Шлюз оплати" description="Через який банк проходить перша оплата цього оффера. Інші оффери це не змінює.">
+            <RadioCards name="gateway" cols={2} defaultValue={st.gateway === "monobank" ? "monobank" : "default"} options={[
+              { value: "default", label: "Як у загальних налаштуваннях", hint: `зараз: ${generalGw}`, icon: <CreditCard size={18} /> },
+              { value: "monobank", label: "monobank", hint: "усі, хто платить за цей оффер, платять через monobank; автосписання — тим самим банком", icon: <CreditCard size={18} /> },
+            ]} />
+            {st.gateway === "monobank" && !monoReady && <Alert tone="warn">Для режиму «{payMode === "live" ? "Бойовий" : "Тестовий"}» немає токена monobank ({payMode === "live" ? "MONO_TOKEN" : "MONO_TEST_TOKEN"} у Vercel), тому оплата зараз іде через WayForPay.</Alert>}
           </Section>
           <Section title="Учасниці ZenEdu" description="За замовчуванням людям з активною підпискою ZenEdu оплата в Hub не показується, щоб не було подвійних списань.">
             <Switch name="allowZenMembers" defaultChecked={Boolean(st.allowZenMembers)} label="Доступно учасницям ZenEdu" hint="кнопку оплати бачать і ті, хто має активну підписку ZenEdu. Якщо оффер відкриває канал клубу, дні, що лишились у ZenEdu, додаються до періоду в Hub, а команда отримує звернення скасувати ZenEdu" />

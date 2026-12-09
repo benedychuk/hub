@@ -74,13 +74,17 @@ export async function paymentsAllowedFor(personId: number, plan?: { settings?: O
   return !(await hasActiveZenSub(personId)) || Boolean(plan?.settings?.allowZenMembers);
 }
 /**
- * Шлюз для нових оплат (Налаштування → Оплати; за замовчуванням WayForPay, змінює лише власник):
+ * Шлюз для нових оплат (Налаштування → Оплати; за замовчуванням WayForPay, змінює лише власник).
+ * Оффер із налаштуванням «Шлюз оплати: monobank» завжди йде через monobank (для всіх), якщо є токен для поточного режиму;
+ * решта офферів — за загальним налаштуванням:
  * monobank_testers — monobank лише для адміністратора й тестувальників, решта як і раніше через WayForPay.
  * Якщо токена monobank для поточного режиму немає — WayForPay. Автосписання йдуть тим шлюзом, яким збережено картку.
  */
-export async function providerFor(personId: number): Promise<"wayforpay" | "monobank"> {
+export async function providerFor(personId: number, plan?: { settings?: OfferSettings | null } | null): Promise<"wayforpay" | "monobank"> {
   const st = await paymentSettings();
-  if (st.provider === "wayforpay" || !monoConfigured(st.mode)) return "wayforpay";
+  if (!monoConfigured(st.mode)) return "wayforpay";
+  if (plan?.settings?.gateway === "monobank") return "monobank";
+  if (st.provider === "wayforpay") return "wayforpay";
   if (st.provider === "monobank") return "monobank";
   const [p] = await db().select({ tg: persons.telegramUserId }).from(persons).where(eq(persons.id, personId));
   return p && (p.tg === adminTelegramId() || st.testers.includes(p.tg)) ? "monobank" : "wayforpay";
@@ -111,7 +115,7 @@ export async function beginPayment(personId: number, planKey: string, kind: "fir
   await d.update(paymentAttempts).set({ orderReference }).where(eq(paymentAttempts.id, a.id));
   const label = kind === "first" ? `${pl.name}${trial ? " · пробний період" : ""}` : kind === "migrate" ? "Прив'язка картки для переїзду в Hub (повертається)" : "Перевірка картки (повертається)";
   // monobank: лише перші оплати офферів (прив'язка й переїзд картки — через WayForPay, як і раніше)
-  if (kind === "first" && (await providerFor(personId)) === "monobank") {
+  if (kind === "first" && (await providerFor(personId, pl)) === "monobank") {
     try {
       const inv = await monoInvoice(c.mode, { amount, currency: pl.currency, reference: orderReference, destination: label, redirectUrl: `${appUrl()}/pay/done?ref=${orderReference}`, webHookUrl: `${appUrl()}/api/payments/monobank`,
         walletId: oneTime ? undefined : `hub-${personId}`, email: p.email ?? undefined });

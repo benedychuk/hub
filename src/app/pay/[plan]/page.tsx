@@ -1,7 +1,8 @@
 import { LogoMark } from "@/components/logo";
 import { and, eq } from "drizzle-orm";
 import { db, hasDb, schema } from "@/db";
-import { parsePayToken, paymentSettings } from "@/lib/payments";
+import { parsePayToken, paymentSettings, providerFor } from "@/lib/payments";
+import { monoConfigured } from "@/lib/monobank";
 import { offerAvailability, priceLabel, accessLabel, intervalLabel, telegramHtmlToSafe } from "@/lib/offers";
 import { money } from "@/lib/format";
 
@@ -19,6 +20,9 @@ export default async function PayPage({ params, searchParams }: { params: Promis
   const st = hasDb() ? await paymentSettings() : { mode: "test" as const, verifyAmount: 1 };
   const av = pl ? await offerAvailability(pl) : { ok: false as const, reason: "Оффер не знайдено" };
   const ok = pl && (preview || p);
+  // який банк відкриється після кнопки: для людини — точно як у beginPayment; без людини — за налаштуванням оффера
+  const gw = kind !== "first" ? "wayforpay" : p ? await providerFor(p.id, pl) : pl?.settings?.gateway === "monobank" && monoConfigured(st.mode) ? "monobank" : "wayforpay";
+  const gwName = gw === "monobank" ? "monobank" : "WayForPay";
   // відкрито без персонального підпису (сайт, Instagram, переслане посилання): показуємо оффер і ведемо в бот, де буде особисте посилання на оплату
   const [hubBot] = hasDb() && !ok && pl && kind === "first" ? await db().select({ username: schema.bots.username }).from(schema.bots).where(eq(schema.bots.key, "hub")) : [];
   const publicView = !ok && pl && kind === "first" && Boolean(hubBot?.username);
@@ -50,7 +54,7 @@ export default async function PayPage({ params, searchParams }: { params: Promis
             {sp.u && <div className="alert">Персональне посилання на оплату застаріло або пошкоджене. Натисніть кнопку: бот надішле нове.</div>}
             {!pl!.isActive ? <div className="alert bad">Цей оффер зараз недоступний.</div> : !av.ok ? <div className="alert bad">{av.reason}.</div> : null}
             <a className="btn pri" href={botHref} style={{ justifyContent: "center", fontSize: 15, padding: "12px 18px" }} aria-disabled={!pl!.isActive || !av.ok}>{btn} в Telegram</a>
-            <p className="note" style={{ textAlign: "center", margin: 0 }}>Оплата проходить через Hub-бот клубу: так доступ і матеріали одразу прийдуть вам у Telegram. Сама оплата — на захищеній сторінці WayForPay.</p>
+            <p className="note" style={{ textAlign: "center", margin: 0 }}>Оплата проходить через Hub-бот клубу: так доступ і матеріали одразу прийдуть вам у Telegram. Сама оплата — на захищеній сторінці {gwName}.</p>
           </> : !ok ? <><h1>Посилання недійсне</h1><p className="desc">Відкрийте оплату ще раз із Hub-бота: команда /plans.</p></> : <>
             <h1>{kind === "first" ? title : kind === "migrate" ? "Переїзд у Hub" : "Оновити картку"}</h1>
             {kind === "first" && d.description && <div className="desc" dangerouslySetInnerHTML={{ __html: telegramHtmlToSafe(d.description) }} />}
@@ -68,7 +72,7 @@ export default async function PayPage({ params, searchParams }: { params: Promis
             {sp.err && <div className="alert bad">{sp.err}</div>}
             {preview && <div className="alert">Попередній перегляд: так сторінку бачить людина, яка відкрила оплату з бота. Кнопка тут не працює.</div>}
             {!preview && !av.ok && kind === "first" && <div className="alert bad">{av.reason}.</div>}
-            {st.mode === "test" && !preview && <div className="alert">Тестовий режим: гроші не списуються. Для перевірки підійде тестова картка WayForPay.</div>}
+            {st.mode === "test" && !preview && <div className="alert">Тестовий режим: гроші не списуються. Для перевірки підійде {gw === "monobank" ? "будь-яка картка (monobank тестовий)" : "тестова картка WayForPay"}.</div>}
             <form action={`/pay/${encodeURIComponent(plan)}/go`} method="get" className="form">
               <input type="hidden" name="u" value={sp.u ?? ""} /><input type="hidden" name="k" value={kind} />
               {needEmail && kind === "first" && <label className="fld"><span className="fld-l">Email для чеків і доступу</span><input name="email" type="email" required placeholder="name@example.com" /></label>}
