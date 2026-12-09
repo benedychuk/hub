@@ -244,6 +244,44 @@ export async function buildDashboard(offerKey?: string) {
       count(*) filter (where started_at >= ${M0})::int as month,
       count(*) filter (where started_at >= ${P0} and started_at < ${P1})::int as prev
     from identities where bot_key = 'hub'`));
+  // ---------- «Щиро» окремо від клубу (лише без фільтра оффера) ----------
+  // нова — перша бойова оплата людини за оффер «Щиро» (пробна теж), продовження — кожна наступна; тестові не рахуються
+  const shOrders = sql`select o.id, o.person_id, coalesce(o.paid_at, o.created_at) as at,
+      not exists (select 1 from orders p where p.person_id = o.person_id and p.status in ('paid','refunded') and p.id <> o.id and p.source = 'hub'
+        and p.plan_id in (${idList(shchyroPlanIds)}) and ${notTestOrder("p")} and (coalesce(p.paid_at, p.created_at), p.id) < (coalesce(o.paid_at, o.created_at), o.id)) as is_new,
+      exists (select 1 from plans pl where pl.id = o.plan_id and o.price < pl.price * 0.5) as is_trial
+    from orders o where o.status = 'paid' and o.source = 'hub' and o.plan_id in (${idList(shchyroPlanIds)}) and ${notTestOrder("o")}`;
+  const qSh = !sc && shchyroPlanIds.length ? run(d.execute(sql`with x as (${shOrders})
+    select count(*) filter (where is_new and at >= ${M0})::int as new, count(*) filter (where is_new and is_trial and at >= ${M0})::int as new_trial,
+      count(*) filter (where is_new and at >= ${P0} and at < ${P1})::int as new_prev,
+      count(*) filter (where not is_new and at >= ${M0})::int as renew, count(*) filter (where not is_new and at >= ${P0} and at < ${P1})::int as renew_prev
+    from x`)) : null;
+  // пішли з «Щиро»: доступ за оффером «Щиро» закінчився в періоді, і права на «Щиро» зараз немає ні з якого джерела
+  const shKeyLit = sql`${shchyroKey}`;
+  const shLeftSql = (a: SQL, b: SQL) => sql`select count(distinct s.person_id)::int as c from subscriptions s
+    where s.plan_id in (${idList(shchyroPlanIds)}) and ${notTestSub} and not ${hubAllow} and ${accessEnd} >= ${a} and ${accessEnd} < ${b}
+      and not exists (select 1 from subscriptions s2 join plans p2 on p2.id = s2.plan_id where s2.person_id = s.person_id and ${sql.raw(subscriptionAllowsSql("s2", grace))} and p2.entitlements ? ${shKeyLit})
+      and not exists (select 1 from entitlements e where e.person_id = s.person_id and e.resource_key = ${shKeyLit} and e.revoked_at is null and (e.valid_until is null or e.valid_until > now()))`;
+  const qShLeft = !sc && shchyroPlanIds.length ? run(d.execute(sql`select (${shLeftSql(M0, sql`now()`)}) as c, (${shLeftSql(P0, P1)}) as prev`)) : null;
+  // активні в «Щиро» — за тим самим правилом, за яким Hub відкриває доступ у бот (shchyroEntitled), без підписок лише з тестовими оплатами
+  const qShActive = !sc && shchyroPlanIds.length ? run((async () => {
+    const { shchyroEntitled } = await import("./shchyro");
+    const all = await shchyroEntitled(shchyroKey);
+    const subIds = all.map((e) => e.subscriptionId).filter((x): x is number => Boolean(x));
+    const meta = subIds.length ? (await d.execute(sql`select s.id, s.status, s.plan_id,
+        (s.source = 'hub' and exists (select 1 from payment_attempts pa where pa.subscription_id = s.id and pa.mode = 'test') and not exists (select 1 from payment_attempts pa where pa.subscription_id = s.id and pa.mode = 'live')) as test_only
+      from subscriptions s where s.id in (${idList(subIds)})`)).rows as { id: number; status: string; plan_id: number | null; test_only: boolean }[] : [];
+    const byId = new Map(meta.map((m) => [m.id, m]));
+    const live = all.filter((e) => !(e.subscriptionId && e.source !== "manual" && byId.get(e.subscriptionId)?.test_only));
+    const sub = (e: (typeof live)[number]) => e.subscriptionId ? byId.get(e.subscriptionId) : undefined;
+    return {
+      total: live.length,
+      offer: live.filter((e) => e.source === "plan" && shchyroPlanIds.includes(sub(e)?.plan_id ?? 0)).length,
+      club: live.filter((e) => (e.source === "plan" && !shchyroPlanIds.includes(sub(e)?.plan_id ?? 0)) || e.source === "zenedu").length,
+      manual: live.filter((e) => e.source === "manual").length,
+      trialing: live.filter((e) => e.source === "plan" && sub(e)?.status === "trialing").length,
+    };
+  })()) : null;
   const q11 = run(d.execute(sql`select
       (select max(finished_at) from sync_runs where kind like 'zenedu%' and status = 'done') as ok_at,
       (select row_to_json(x) from (select kind, status, error, started_at, stats from sync_runs where kind like 'zenedu%' order by started_at desc limit 1) x) as last`));
@@ -311,6 +349,11 @@ export async function buildDashboard(offerKey?: string) {
 
   // ---------- Hub-бот ----------
   const [bot] = (await q10).rows as { total: number; month: number; prev: number }[];
+  // ---------- «Щиро» ----------
+  const [shFlow] = qSh ? (await qSh).rows as { new: number; new_trial: number; new_prev: number; renew: number; renew_prev: number }[] : [];
+  const [shLeft] = qShLeft ? (await qShLeft).rows as { c: number; prev: number }[] : [];
+  const shActive = qShActive ? await qShActive : null;
+  const shchyro = shActive && shFlow ? { active: shActive, ...shFlow, left: shLeft?.c ?? 0, leftPrev: shLeft?.prev ?? 0 } : null;
 
   // ---------- прогноз списань ----------
   // ціна продовження після пробного періоду ZenEdu: найчастіша ціна місячних підписок ZenEdu
@@ -382,6 +425,7 @@ export async function buildDashboard(offerKey?: string) {
     tariffs: tariffRows, mrrUah, mrrUsd, zenRenewPrice,
     syncOkAt: sync?.ok_at ? new Date(sync.ok_at) : null, syncLast: sync?.last ?? null, syncProblem: syncProblem(sync?.last ?? null),
     scoped: Boolean(sc),
+    shchyro,
   };
 }
 
