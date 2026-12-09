@@ -70,6 +70,10 @@ const INFO = {
   mrr: `Щомісячний дохід, який дадуть чинні підписки з автопродовженням.\n\nСума цін у перерахунку на місяць: місячна = ціна, 3 місяці = ціна / 3, рік = ціна / 12. Пробні рахуються за ціною повного місяця. Без скасованих і разових. Доларові підписки — за курсом ${USD_UAH} грн. Це «потенціал», а не прогноз: прогноз з урахуванням тих, хто не продовжує, — у графіку по місяцях.`,
   arpu: `Скільки в середньому принесла одна учасниця за останні 90 днів.\n\nУвесь дохід клубу в гривнях за 90 днів (оплати ZenEdu і Hub, без тестових і повернених), поділений на кількість людей, які мали доступ до клубу хоча б один день за ці 90 днів — і тих, хто вже пішов, і нових. «На місяць» — те саме, поділене на 3. Долари — за курсом ${USD_UAH} грн.`,
   left: "Скільки людей утратили доступ з 1-го числа поточного місяця і не поновили його.\n\nПідписка закінчилась (для ZenEdu — +3 дні на автосписання), а іншої чинної підписки клубу в людини немає. Сюди ж потрапляють пробні, які не перейшли в оплату. Відсоток — від суми нинішніх учасниць і тих, хто пішов. Порівняння — з минулим місяцем з 1-го до того самого числа й часу (якщо такого числа немає — увесь минулий місяць).",
+  shActive: "Скільки людей зараз мають доступ до бота «Щиро».\n\nТе саме правило, за яким Hub відкриває доступ у бот: чинна підписка на оффер із правом «Щиро» (з грейсом із налаштувань оплат), ручне право з чинною датою або підписка ZenEdu, якщо це ввімкнено для ресурсу «Щиро». Людина рахується один раз. Підписки лише з тестовими оплатами не рахуються.\n\n«Оффер «Щиро»» — окремий оффер бота; «з клубом» — право «Щиро» входить в оффер клубу.",
+  shNew: "Скільки людей уперше оплатили оффер «Щиро» з 1-го числа поточного місяця (київський час), пробні теж.\n\nНова — перша бойова оплата людини за будь-який оффер «Щиро». Право «Щиро» в складі оффера клубу сюди не входить: це нові в клубі. Тестові оплати не рахуються.",
+  shRenew: "Скільки оплат оффера «Щиро» після першої надійшло з 1-го числа поточного місяця: автосписання після пробного чи місяця, ручні оплати.",
+  shLeft: "Скільки людей утратили доступ до «Щиро» з 1-го числа поточного місяця і не поновили його.\n\nПідписка на оффер «Щиро» закінчилась (дата кінця + грейс), і зараз у людини немає права «Щиро» ні з якого джерела: ні іншого оффера, ні клубу з «Щиро», ні ручного права.",
   norenew: "Учасниці, які ще мають доступ, але наступного списання не буде.\n\nВимкнули продовження (ZenEdu повідомляє вебхуком, Hub — кнопкою в боті) або купили разовий доступ. Вони підуть наприкінці оплаченого періоду, якщо не оплатять знову. «Списання не пройшло» — автосписання Hub, які банк відхилив.",
 } as const;
 
@@ -120,6 +124,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const upCats: Cat[] = (d?.days14 ?? []).map((x) => ({ key: x.day, label: `${x.day.slice(8, 10)}.${x.day.slice(5, 7)}` }));
   const upVals = Object.fromEntries((d?.days14 ?? []).map((x) => [x.day, { zen: x.zen, hub: x.hub }]));
   const upExtra = Object.fromEntries((d?.days14 ?? []).map((x) => [x.day, [{ name: "сума, якщо всі пройдуть", value: uah(x.uah) }, ...(x.ends ? [{ name: "закінчуються без продовження", value: String(x.ends) }] : [])]]));
+  const sh = d?.shchyro ?? null; // «Щиро» окремим рядком (без фільтра оффера і якщо є оффери «Щиро»)
   const paidRenewing = d ? Math.max(0, d.members - d.noRenew - d.trialing) : 0;
 
   return (
@@ -140,19 +145,28 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       <div className="grid g4" style={{ marginBottom: 16 }}>
         <Stat label="Активні учасниці клубу" info={INFO.members} value={d?.members ?? "—"} hint={d ? `ZenEdu ${d.zenOnly} · Hub ${d.hubOnly}${d.both ? ` · в обох ${d.both}` : ""} · з них пробних ${d.trialing}` : ""}
           change={d ? { now: d.membersPay.now, prev: d.membersPay.prev, title: `До ${per.prevDay} (за оплатами: зараз ${d.membersPay.now}, тоді ${d.membersPay.prev})` } : undefined} />
-        <Stat label={`Нових підписок ${per.label}`} info={INFO.starts} value={d?.startsMonth ?? "—"} hint={d ? `ZenEdu ${d.startsZen} · Hub ${d.startsHub} · ${per.prevRange}: ${d.startsPrev}` : ""}
+        <Stat label={`Нових у клубі ${per.label}`} info={INFO.starts} value={d?.startsMonth ?? "—"} hint={d ? `ZenEdu ${d.startsZen} · Hub ${d.startsHub} · ${per.prevRange}: ${d.startsPrev}` : ""}
           change={d ? { now: d.startsMonth, prev: d.startsPrev, title: `До ${per.prevRange} (${d.startsPrev})` } : undefined} />
+        <Stat label={`Продовжень клубу ${per.label}`} info={INFO.renews} value={d?.renewsMonth ?? "—"} hint={d ? `оплат продовження підписки · ${per.prevRange}: ${d.renewsPrev}` : ""}
+          change={d ? { now: d.renewsMonth, prev: d.renewsPrev, title: `До ${per.prevRange} (${d.renewsPrev})` } : undefined} />
+        <Stat label={`Пішли з клубу ${per.label}`} info={INFO.left} value={d?.left ?? "—"} hint={d ? `${pct(d.left, d.members + d.left)}% від учасниць · нових за той час ${d.startsMonth} · ${per.prevRange}: ${d.leftPrev}` : ""}
+          change={d ? { now: d.left, prev: d.leftPrev, lowerIsBetter: true, title: `До ${per.prevRange} (${d.leftPrev}); зростання — погано` } : undefined} />
+      </div>
+      {sh && <div className="grid g4" style={{ marginBottom: 16 }}>
+        <Stat label="Активні в «Щиро»" info={INFO.shActive} value={sh.active.total} hint={`оффер «Щиро» ${sh.active.offer} · з клубом ${sh.active.club}${sh.active.manual ? ` · вручну ${sh.active.manual}` : ""} · з них пробних ${sh.active.trialing}`} />
+        <Stat label={`Нових у «Щиро» ${per.label}`} info={INFO.shNew} value={sh.new} hint={`з них пробних ${sh.new_trial} · ${per.prevRange}: ${sh.new_prev}`}
+          change={{ now: sh.new, prev: sh.new_prev, title: `До ${per.prevRange} (${sh.new_prev})` }} />
+        <Stat label={`Продовжень «Щиро» ${per.label}`} info={INFO.shRenew} value={sh.renew} hint={`оплат після першої · ${per.prevRange}: ${sh.renew_prev}`}
+          change={{ now: sh.renew, prev: sh.renew_prev, title: `До ${per.prevRange} (${sh.renew_prev})` }} />
+        <Stat label={`Пішли з «Щиро» ${per.label}`} info={INFO.shLeft} value={sh.left} hint={`${pct(sh.left, sh.active.total + sh.left)}% від тих, хто мав доступ · ${per.prevRange}: ${sh.leftPrev}`}
+          change={{ now: sh.left, prev: sh.leftPrev, lowerIsBetter: true, title: `До ${per.prevRange} (${sh.leftPrev}); зростання — погано` }} />
+      </div>}
+      <div className="grid g4" style={{ marginBottom: 16 }}>
         <Stat label={`Отримано ${per.label}`} info={INFO.month} value={d ? uah(d.month.uah) : "—"} hint={d ? `ZenEdu ${uah(d.month.zen)} · Hub ${uah(d.month.hub)} · оплат: ${d.month.count}${d.revUsd ? ` · з них ${money(d.revUsd, "USD")}` : ""} · ${per.prevRange}: ${uah(d.month.prev)}` : ""}
           change={d ? { now: d.month.uah, prev: d.month.prev, title: `До ${per.prevRange} (${uah(d.month.prev)})` } : undefined} />
-        <Stat label={`Продовжень ${per.label}`} info={INFO.renews} value={d?.renewsMonth ?? "—"} hint={d ? `оплат продовження підписки · ${per.prevRange}: ${d.renewsPrev}` : ""}
-          change={d ? { now: d.renewsMonth, prev: d.renewsPrev, title: `До ${per.prevRange} (${d.renewsPrev})` } : undefined} />
-      </div>
-      <div className="grid g4" style={{ marginBottom: 16 }}>
         <Stat label="Щомісячний дохід (MRR)" info={INFO.mrr} value={d ? uah(d.mrrUah) : "—"} hint={d ? `потенціал автопродовжень${d.mrrUsd ? ` · з них ${money(d.mrrUsd, "USD")} за курсом ${d.usdRate}` : ""}` : ""} />
         <Stat label="ARPU за 90 днів" info={INFO.arpu} value={d ? uah(d.arpu90) : "—"} hint={d ? `≈ ${uah(d.arpu90 / 3)} на місяць · ${uah(d.arpu90Uah)} / ${d.arpu90People} учасниць` : ""}
           change={d ? { now: d.arpu90, prev: d.arpu90Prev, title: `До попередніх 90 днів (${uah(d.arpu90Prev)})` } : undefined} />
-        <Stat label={`Пішли ${per.label}`} info={INFO.left} value={d?.left ?? "—"} hint={d ? `${pct(d.left, d.members + d.left)}% від учасниць · нових за той час ${d.startsMonth} · ${per.prevRange}: ${d.leftPrev}` : ""}
-          change={d ? { now: d.left, prev: d.leftPrev, lowerIsBetter: true, title: `До ${per.prevRange} (${d.leftPrev}); зростання — погано` } : undefined} />
         <Stat label={`Запустили Hub-бот ${per.label}`} info={INFO.bot} value={d?.bot.month ?? "—"} hint={d ? `усього ${d.bot.total} · ${per.prevRange}: ${d.bot.prev}` : ""}
           change={d ? { now: d.bot.month, prev: d.bot.prev, title: `До ${per.prevRange} (${d.bot.prev})` } : undefined} />
       </div>
