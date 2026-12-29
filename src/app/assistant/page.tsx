@@ -85,7 +85,7 @@ function Settings({ st, hasKey, lastError }: { st: { enabled: boolean; actions: 
           <Switch name="enabled" defaultChecked={st.enabled} autoSubmit disabled={!hasKey} label="Олеся відповідає людям у Hub-боті" hint="відповіді, посилання в канал, кабінет, «Щиро», оффери й звернення команді" />
         </form>
         <form action={assistantSaveSettings} style={{ marginTop: 12 }}><input type="hidden" name="form" value="actions" />
-          <Switch name="actions" defaultChecked={st.actions} autoSubmit disabled={!hasKey} label="Олеся керує підписками Hub" hint="скасування автопродовження, пауза, компенсація днями (до 14, раз на 30 днів), повернення останнього платежу (до 14 днів після оплати, до 5 на добу, третє людині — відмова); не більше 3 дій на людину за добу. ZenEdu — лише через команду. Вказівки команди у зверненнях асистентка виконує й тоді, коли цей перемикач вимкнено" />
+          <Switch name="actions" defaultChecked={st.actions} autoSubmit disabled={!hasKey} label="Олеся керує підписками Hub" hint="скасування підписки (і тієї, де списання не пройшло), пауза, компенсація днями (до 14, раз на 30 днів), повернення останнього платежу (до 14 днів після оплати, до 5 на добу, третє людині — відмова); не більше 3 дій на людину за добу. ZenEdu — лише через команду. Вказівки команди у зверненнях асистентка виконує й тоді, коли цей перемикач вимкнено" />
         </form>
       </Section>
       <form action={assistantSaveSettings}><input type="hidden" name="form" value="params" />

@@ -158,7 +158,7 @@ async function runTool(name: string, args: Record<string, unknown>, c: Ctx): Pro
 
 // ---------- етап 2: дії з підпискою Hub (вимикач assistant.actions, за замовчуванням вимкнений) ----------
 const ACTION_TOOLS: ToolDef[] = [
-  { type: "function", function: { name: "cancel_renewal", description: "Скасувати автопродовження підписки Hub (доступ лишається до кінця оплаченого періоду). subscription_id - номер Hub # із картки.", parameters: { type: "object", properties: { subscription_id: { type: "integer" }, reason: { type: "string", description: "причина зі слів людини" } }, required: ["subscription_id"] } } },
+  { type: "function", function: { name: "cancel_renewal", description: "Скасувати підписку Hub з будь-якого стану. Активна чи пробна - доступ лишається до кінця оплаченого періоду, списань більше не буде. Списання не пройшло, закінчилась чи на паузі - скасовується одразу, повторних спроб списання більше не буде. subscription_id - номер Hub # із картки.", parameters: { type: "object", properties: { subscription_id: { type: "integer" }, reason: { type: "string", description: "причина зі слів людини" } }, required: ["subscription_id"] } } },
   { type: "function", function: { name: "pause", description: "Поставити підписку Hub на паузу: доступ закривається одразу, списання зупиняються, доки людина не відновить.", parameters: { type: "object", properties: { subscription_id: { type: "integer" } }, required: ["subscription_id"] } } },
   { type: "function", function: { name: "extend", description: "Подовжити підписку Hub на кілька днів як компенсацію (до 14 днів; одній людині не частіше ніж раз на 30 днів).", parameters: { type: "object", properties: { subscription_id: { type: "integer" }, days: { type: "integer" }, reason: { type: "string" } }, required: ["subscription_id", "days", "reason"] } } },
   { type: "function", function: { name: "refund_last", description: "Повернути кошти за ОСТАННІЙ платіж Hub (не давніше 14 днів): доступ закривається одразу, підписка скасовується. Лише якщо людина наполягає і відмовилась від компенсації днями.", parameters: { type: "object", properties: { reason: { type: "string" } }, required: ["reason"] } } },
@@ -179,12 +179,17 @@ async function runActionTool(name: string, args: Record<string, unknown>, c: Ctx
     const s = ownHubSub(c, args.subscription_id);
     if (!s) return "Не виконано: такої підписки Hub у картці немає (ZenEdu скасовує лише команда - handoff kind=zenedu).";
     if (name === "cancel_renewal") {
-      if (s.cancelAtEnd) return `Автопродовження вже скасовано; доступ діє до ${fmt(s.end)}.`;
-      if (!["active", "trialing", "past_due"].includes(s.status)) return "Не виконано: підписка не активна, скасовувати нічого.";
-      await pay.cancelAtEnd(s.id, "assistant", { silent: true });
-      await logAction(c.personId, "cancel", `Скасувала автопродовження «${s.plan}»`, { subscriptionId: s.id, reason: String(args.reason ?? "") });
-      c.did.push("скасування автопродовження");
-      return `Готово: автопродовження скасовано, списань більше не буде; доступ діє до ${fmt(s.end)}. Повідом людині це сама.`;
+      // з будь-якого стану, як «Скасувати підписку» в картці людини: активна чи пробна — доступ до кінця оплаченого періоду;
+      // списання не пройшло, закінчилась, на паузі — скасовується одразу, повторних спроб списання більше не буде
+      if (["cancelled", "refunded"].includes(s.status)) return "Підписка вже скасована: списань і повторних спроб не буде. Скажи це людині.";
+      if (s.cancelAtEnd && ["active", "trialing"].includes(s.status)) return `Автопродовження вже скасовано; доступ діє до ${fmt(s.end)}, списань не буде.`;
+      const r = await pay.stopSubscription(s.id, "assistant", { silent: true });
+      if (!r) return "Не виконано: підписку не знайдено. Передай команді (handoff kind=cancel).";
+      await logAction(c.personId, "cancel", `Скасувала підписку «${s.plan}»${s.status === "past_due" ? " (списання не пройшло)" : ""}`, { subscriptionId: s.id, prevStatus: s.status, reason: String(args.reason ?? "") });
+      c.did.push("скасування підписки");
+      return r.status === "cancelled"
+        ? "Готово: підписку скасовано, списань і повторних спроб списання більше не буде. Оплаченого періоду вже немає, тож доступ закрито. Повідом людині це сама; повернутися можна, оформивши підписку знову."
+        : `Готово: автопродовження скасовано, списань більше не буде; доступ діє до ${fmt(r.currentPeriodEnd)}. Повідом людині це сама.`;
     }
     if (name === "pause") {
       if (!["active", "trialing", "past_due"].includes(s.status)) return "Не виконано: підписка не активна.";
