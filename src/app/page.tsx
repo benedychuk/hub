@@ -4,10 +4,10 @@ import Shell from "@/components/shell";
 import { Pill } from "@/components/ui";
 import { Section, Stat, Alert, Timeline, EmptyState, Toolbar } from "@/components/ui/layout";
 import { AutoSubmitSelect, Kebab, MenuAction } from "@/components/ui/controls";
-import { tagWfpFailed, retryWfpFailedAction, continueManualRetry } from "@/lib/actions";
+import { tagWfpFailed, tagNoCardAction, retryWfpFailedAction, continueManualRetry } from "@/lib/actions";
 import { RetryProgress } from "@/components/retry-progress";
 import { wfpRetryCandidates, manualRetryState } from "@/lib/payments";
-import { wfpFailedCount, WFP_FAILED_TAG } from "@/lib/tag-stats";
+import { wfpFailedCount, noCardCounts, WFP_FAILED_TAG } from "@/lib/tag-stats";
 import { ColumnChart, LineChart, ShareBar, HBars, type Cat } from "@/components/ui/charts";
 import { offerOptions } from "@/lib/offers";
 import { navCounts, recentEvents, safe } from "@/lib/queries";
@@ -88,6 +88,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const gapShchyro = gaps.filter((g) => g.problems.some((p) => p !== "no_cabinet")).length, gapCabinet = gaps.filter((g) => g.problems.includes("no_cabinet")).length;
   const trialRows = hasDb() ? await safe(() => hubTrialDetails(), []) : [];
   const wfpFailed = hasDb() ? await safe(() => wfpFailedCount(), 0) : 0;
+  const noCard = hasDb() ? await safe(() => noCardCounts(), { lost: 0, cancelled: 0, active: 0 }) : { lost: 0, cancelled: 0, active: 0 };
+  const noCardTotal = noCard.lost + noCard.cancelled + noCard.active;
   const retryList = hasDb() ? await safe(() => wfpRetryCandidates(), []) : [];
   const retryState = hasDb() ? await safe(() => manualRetryState(), null) : null;
   const retryRunning = retryState && !retryState.finishedAt && new Date(retryState.until).getTime() > Date.now();
@@ -212,10 +214,11 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         </Section>
       </div>
 
-      {(trialRows.length > 0 || wfpFailed > 0 || retryList.length > 0) && <Section title={`Розбір пробних Hub (${trialRows.length})`} description="Кожен пробний, оформлений через Hub за 90 днів: чи є картка, чи пробував Hub списати оплату і які оплати в Hub були після пробного (клуб і «Щиро» окремо). Тут видно, чому пробні не переходять у повний місяць."
-        actions={wfpFailed > 0 || retryList.length > 0 ? <Kebab>
+      {(trialRows.length > 0 || wfpFailed > 0 || retryList.length > 0 || noCardTotal > 0) && <Section title={`Розбір пробних Hub (${trialRows.length})`} description="Кожен пробний, оформлений через Hub за 90 днів: чи є картка, чи пробував Hub списати оплату і які оплати в Hub були після пробного (клуб і «Щиро» окремо). Тут видно, чому пробні не переходять у повний місяць."
+        actions={wfpFailed > 0 || retryList.length > 0 || noCardTotal > 0 ? <Kebab>
           {retryList.length > 0 && <MenuAction action={retryWfpFailedAction} icon={<RefreshCw />} confirm={`Списати оплату зі збережених карток: ${retryList.length} підписок на ${money(Math.round(retrySum), "UAH")}? Це всі, у кого автосписання колись не пройшло через 3-D Secure («Cardholder session expired» або «Wait 3ds data») і хто після цього не оплатив сам; без скасованих і призупинених. Після списання: клуб — привітання «тепер ви повноцінна учасниця клубу» з кнопкою переходу; «Щиро» — привітання з повноцінним доступом на місяць. Якщо не пройде — людям нічого не надсилається й підписка не змінюється. Кожну підписку — не частіше разу на добу.`}>{`Списати з усіх, у кого не пройшло (${retryList.length})`}</MenuAction>}
           {wfpFailed > 0 && <MenuAction action={tagWfpFailed} icon={<Tag />} confirm={`Поставити тег ${WFP_FAILED_TAG} ${wfpFailed} людям, у кого автосписання не пройшло («Cardholder session expired») і хто після цього не оплатив? Людям нічого не надсилається, автоматизації не запускаються.`}>{`Тег ${WFP_FAILED_TAG} тим, хто не оплатив (${wfpFailed})`}</MenuAction>}
+          {noCardTotal > 0 && <MenuAction action={tagNoCardAction} icon={<Tag />} confirm={`Оновити теги для людей без збереженої картки? NoCard_lost — період закінчився, підписка не продовжилась через відсутність картки: ${noCard.lost}. NoCard_cancelled — період закінчився, автопродовження було вимкнено: ${noCard.cancelled}. NoCard_active — доступ ще триває, але списати буде нічого: ${noCard.active}. У кінці тегу — продукт: club, shchyro або other. У тих, хто вже оплатив чи додав картку, тег зникне. Людям нічого не надсилається, автоматизації не запускаються.`}>{`Теги NoCard: немає картки (${noCardTotal})`}</MenuAction>}
         </Kebab> : undefined}>
         {trialRows.length > 0 && <details className="chart-table tbl"><summary>Показати таблицю</summary>
             <table><thead><tr><th>Людина</th><th>Пробний</th><th>Закінчився</th><th>Підписка зараз</th><th>Спроби списання Hub</th><th>Оплати в Hub після пробного</th></tr></thead><tbody>
