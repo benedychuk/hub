@@ -123,3 +123,60 @@ export async function tagWfpFailed() {
   for (const r of fresh) await trackTags(r.id, [WFP_FAILED_TAG], "manual", null, { reason: "wfp_session_expired" });
   return fresh.length;
 }
+
+// ---------- теги для тих, у кого після оплати через Hub не збереглась картка (автосписання неможливе) ----------
+export type NoCardGroup = "lost" | "cancelled" | "active";
+type NoCardProduct = "club" | "shchyro" | "other";
+const NO_CARD_GROUPS: NoCardGroup[] = ["lost", "cancelled", "active"], NO_CARD_PRODUCTS: NoCardProduct[] = ["club", "shchyro", "other"];
+export const noCardTag = (g: NoCardGroup, p: NoCardProduct) => `NoCard_${g}_${p}`;
+/**
+ * Підписки Hub з бойовою оплатою, але без збереженої картки:
+ * lost — період закінчився, автопродовження людина не вимикала, тобто не продовжилось через відсутність картки;
+ * cancelled — період закінчився, але автопродовження вимкнули ще до того (людина в боті, команда чи асистентка);
+ * active — період ще триває, автопродовження увімкнене, але списати буде нічого.
+ * Призупинені й повернені не входять. Хто вже має той самий доступ з іншого джерела (інша підписка Hub, ZenEdu, ручне право), теж не входить.
+ */
+async function noCardRows() {
+  const [sh] = (await db().execute(sql`select value from settings where key = 'shchyro.resource_key'`)).rows as { value: unknown }[];
+  const shKey = typeof sh?.value === "string" && sh.value ? sh.value : "shchyro.access";
+  const r = await db().execute(sql`
+    with pk as (select pl.id, coalesce(pl.entitlements, '{}'::jsonb) as ents,
+        array(select k from jsonb_object_keys(coalesce(pl.entitlements, '{}'::jsonb)) k join resources r on r.key = k where r.kind in ('telegram_channel','telegram_group')) as chans from plans pl),
+      -- головні права оффера: канал чи група, а якщо їх немає — усі права оффера
+      plan_main as (select id, cardinality(chans) > 0 as club, case when cardinality(chans) > 0 then chans else array(select jsonb_object_keys(ents)) end as main, ents from pk)
+    select distinct s.person_id, case when m.club then 'club' when ${shKey}::text = any(m.main) then 'shchyro' else 'other' end as product,
+      case when s.current_period_end > now() then 'active' when s.cancel_at_period_end or s.status = 'cancelled' then 'cancelled' else 'lost' end as grp
+    from subscriptions s join plan_main m on m.id = s.plan_id
+    where s.source = 'hub' and s.kind = 'subscription' and s.payment_method_id is null and s.current_period_end is not null and s.status not in ('refunded','paused')
+      and not (s.current_period_end > now() and (s.cancel_at_period_end or s.status = 'cancelled'))
+      and exists (select 1 from payment_attempts pa where pa.subscription_id = s.id and pa.mode = 'live' and pa.status = 'approved' and pa.kind in ('first','manual'))
+      and not exists (select 1 from subscriptions o join plan_main om on om.id = o.plan_id where o.person_id = s.person_id and o.id <> s.id and o.source = 'hub'
+        and o.status not in ('refunded','paused') and (o.current_period_end > now() or (o.current_period_end is null and o.status in ('active','trialing'))) and om.ents ?| m.main)
+      and not (m.club and exists (select 1 from subscriptions z where z.person_id = s.person_id and z.source = 'zenedu' and z.status <> 'refunded' and z.current_period_end > now()))
+      and not exists (select 1 from entitlements e where e.person_id = s.person_id and e.resource_key = any(m.main) and e.granted_by = 'manual' and e.revoked_at is null and (e.valid_until is null or e.valid_until > now()))`);
+  return r.rows as { person_id: number; product: NoCardProduct; grp: NoCardGroup }[];
+}
+/** Скільки людей у кожній групі. */
+export async function noCardCounts() {
+  const rows = await noCardRows();
+  const n = (g: NoCardGroup) => new Set(rows.filter((r) => r.grp === g).map((r) => r.person_id)).size;
+  return { lost: n("lost"), cancelled: n("cancelled"), active: n("active") };
+}
+/**
+ * Приводить теги NoCard_* до поточного стану: додає тим, хто в групі, і прибирає в тих, хто вже оплатив, додав картку чи перейшов в іншу групу.
+ * Без запуску автоматизацій і без повідомлень людям.
+ */
+export async function syncNoCardTags() {
+  const rows = await noCardRows(); let added = 0, removed = 0;
+  for (const g of NO_CARD_GROUPS) for (const p of NO_CARD_PRODUCTS) {
+    const name = noCardTag(g, p), tag = JSON.stringify([name]);
+    const ids = JSON.stringify(rows.filter((r) => r.grp === g && r.product === p).map((r) => r.person_id));
+    const inGroup = sql`id in (select x::int from jsonb_array_elements_text(${ids}::jsonb) x)`;
+    removed += (await db().execute(sql`update persons set tags = tags - ${name}::text, updated_at = now() where tags @> ${tag}::jsonb and not (${inGroup}) returning id`)).rows.length;
+    const fresh = (await db().execute(sql`update persons set tags = coalesce(tags, '[]'::jsonb) || ${tag}::jsonb, updated_at = now()
+      where ${inGroup} and not coalesce(tags, '[]'::jsonb) @> ${tag}::jsonb returning id`)).rows as { id: number }[];
+    for (const f of fresh) await trackTags(f.id, [name], "manual", null, { reason: "no_card" });
+    added += fresh.length;
+  }
+  return { added, removed };
+}

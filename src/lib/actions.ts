@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db, schema } from "@/db";
 import { myTelegramId, currentUser } from "./auth";
-import { trackTags, tagWfpFailed as runTagWfpFailed, WFP_FAILED_TAG } from "./tag-stats";
+import { trackTags, tagWfpFailed as runTagWfpFailed, syncNoCardTags, noCardCounts, WFP_FAILED_TAG } from "./tag-stats";
 import { periodDaysFromOfferName } from "./zenedu";
 import { installWebhook, sendToPerson, getBot, botToken } from "./bot";
 import { grantOffer, newLinkToken } from "./offers";
@@ -1133,6 +1133,13 @@ export async function tagWfpFailed() {
   const n = await runTagWfpFailed();
   revalidatePath("/"); revalidatePath("/people");
   redirect(`/?ok=${encodeURIComponent(n ? `Тег ${WFP_FAILED_TAG} поставлено. Людей: ${n}` : `Нових людей для тегу ${WFP_FAILED_TAG} немає`)}`);
+}
+
+/** Дашборд → «Розбір пробних Hub» → ⋮: теги NoCard_* людям без збереженої картки (повторний запуск оновлює склад). */
+export async function tagNoCardAction() {
+  const r = await syncNoCardTags(); const c = await noCardCounts();
+  revalidatePath("/"); revalidatePath("/people");
+  redirect(`/?ok=${encodeURIComponent(`Теги NoCard оновлено: додано ${r.added}, прибрано ${r.removed}. Не продовжились без картки (NoCard_lost): ${c.lost}, вимкнули автопродовження (NoCard_cancelled): ${c.cancelled}, ще мають доступ (NoCard_active): ${c.active}`)}`);
 }
 
 /** Дашборд → «Розбір пробних Hub» → ⋮: ще одна спроба автосписання тим, у кого не пройшло через 3-D Secure (з новим запитом). Порціями. */
